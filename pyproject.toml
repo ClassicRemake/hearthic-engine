@@ -1,0 +1,37 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "classic-engine"
+version = "0.1.0"
+description = "Headless Python simulator for testing Hearthstone Classic rules and studying strategies"
+requires-python = ">=3.10"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/ClassicRemake/hearthic-engine"
+Issues = "https://github.com/ClassicRemake/hearthic-engine/issues"
+
+[tool.setuptools]
+py-modules = ["hearthic_data"]
+include-package-data = false
+
+[tool.setuptools.packages.find]
+include = ["classic", "classic.effects"]
+
+[tool.setuptools.package-data]
+classic = ["py.typed"]
+
+[tool.ruff]
+line-length = 100
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.mypy]
+strict = true
+files = ["classic"]

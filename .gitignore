@@ -1,0 +1,17 @@
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+build/
+dist/
+.env
+.env.*
+*.pem
+*.key
+# Third-party card data stays on the user's machine.
+cards.json
+aliases.json
+catalogue-*.json
