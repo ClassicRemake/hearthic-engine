@@ -251,6 +251,7 @@ class State:
         position: int = -1,
         *,
         pending: tuple[Card, ...] = (),
+        buzzard_queue: set[Card] | None = None,
     ) -> Card:
         """Place an existing card or a fresh token. Played minions have a separate battlecry phase."""
         if player.full:
@@ -260,7 +261,7 @@ class State:
         card.entered_play = self.turn
         self.move(card, "board", position, to=player)
         self.grant_charge(card)
-        self.after_summon(card, player, pending)
+        self.after_summon(card, player, pending, buzzard_queue=buzzard_queue)
         return card
 
     def summon_right(self, source: Card, card_id: str) -> None:
@@ -275,7 +276,14 @@ class State:
         copy.modifiers = original.modifiers.copy()
         return self.summon(player, copy, position)
 
-    def after_summon(self, card: Card, player: Player, pending: tuple[Card, ...] = ()) -> None:
+    def after_summon(
+        self,
+        card: Card,
+        player: Player,
+        pending: tuple[Card, ...] = (),
+        *,
+        buzzard_queue: set[Card] | None = None,
+    ) -> None:
         sword = player.weapon
         if sword and sword.id == ids.SWORD_OF_JUSTICE:
             card.buff(1, 1)
@@ -292,10 +300,21 @@ class State:
             targets = [c for c in player.enemy.characters if c.health and c not in pending]
             if targets:
                 self.damage(trigger, self.rng.choice(targets), 1)
-        if card.tribe == "BEAST":
-            for trigger in player.board:
-                if trigger is not card and trigger.active(ids.STARVING_BUZZARD) and trigger.health:
-                    self.draw(player)
+        if buzzard_queue is None:
+            self.trigger_buzzards(card)
+        else:
+            buzzard_queue.add(card)
+
+    def trigger_buzzards(self, card: Card, *, include_dying: bool = False) -> None:
+        if card.tribe != "BEAST":
+            return
+        for trigger in card.player.board:
+            if (
+                trigger is not card
+                and trigger.active(ids.STARVING_BUZZARD)
+                and (include_dying or trigger.health)
+            ):
+                self.draw(card.player)
 
     def damage_group(self, source: Card, hits: list[tuple[Card, int]]) -> None:
         """A simultaneous wave awards Armorsmith armor only after the last hit.

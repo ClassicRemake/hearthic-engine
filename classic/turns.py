@@ -4,6 +4,8 @@ from . import ids
 from .model import HAND_LIMIT, Card, Player
 from .state import State
 
+POULTRYIZERS = (ids.POULTRYIZER, ids.POULTRYIZER_ALT)
+
 
 def mulligan(state: State, player: Player, rejected: list[Card]) -> None:
     slots = sorted(player.hand.index(c) for c in rejected)
@@ -61,6 +63,12 @@ def _end_effect(state: State, source: Card) -> None:
     elif source.id == ids.HEALING_TOTEM:
         for target in player.board.copy():
             state.restore(source, target, 1)
+    elif source.id in (ids.REPAIR_BOT, ids.REPAIR_BOT_ALT):
+        wounded = [c for c in state.characters if c.damage]
+        if wounded:
+            state.restore(source, state.rng.choice(wounded), 6)
+    elif source.id in (ids.EMBOLDENER_3000, ids.EMBOLDENER_3000_ALT):
+        state.rng.choice(state.minions).buff(1, 1)
     elif source.id == ids.YSERA:
         dreams = (
             ids.LAUGHING_SISTER,
@@ -131,19 +139,36 @@ def _start_queue(state: State) -> None:
     for card in player.board:
         if card.tags.pop("STEALTH_UNTIL_NEXT_TURN", 0):
             card.tags.pop("STEALTH", None)
-    pending = tuple(
-        c
-        for c in state.minions
-        if c.tag("CORRUPTION_CONTROLLER") == player.id + 1
-        or c.tag(f"NIGHTMARE_DESTROY_P{player.id + 1}")
-    )
+    destroy = f"DESTROY_START_P{player.id + 1}"
+    pending = {c: c.tags[destroy] for c in state.minions if destroy in c.tags}
     can_swap = any(c.type == "MINION" for c in player.hand)
+    buzzard_queue: set[Card] | None = None
+    if any(c.id in POULTRYIZERS and not c.silenced for c in player.board):
+        buzzard_queue = set()
     for source in sorted(player.board, key=lambda c: c.play_order):
         if source.zone != "board" or source.silenced:
             continue
         if source.id == ids.DOOMSAYER:
             # Summons later in the queue escape this Doomsayer.
-            pending = tuple(state.minions)
+            pending = dict.fromkeys(state.minions, source.play_order)
+        elif source.id in (ids.HOMING_CHICKEN, ids.HOMING_CHICKEN_ALT):
+            pending[source] = source.play_order
+            state.draw_many(player, 3)
+        elif source.id in POULTRYIZERS and buzzard_queue is not None:
+            # Transform can remove a later Corruption or Nightmare, but cannot
+            # rescue a minion already marked for destruction.
+            candidates = [
+                c
+                for c in state.minions
+                if c.health and (c not in pending or source.play_order < pending[c])
+            ]
+            if candidates:
+                target = state.rng.choice(candidates)
+                pending.pop(target, None)
+                state.transform(target, ids.CHICKEN)
+                target.cost_adjust = 0
+                target.play_order = state.order()
+                buzzard_queue.add(target)
         elif source.id == ids.ALARM_O_BOT and can_swap:
             hand = [c for c in player.hand if c.type == "MINION"]
             if hand:
@@ -151,7 +176,10 @@ def _start_queue(state: State) -> None:
                 slot = source.position
                 state.move(card, "removed")
                 state.bounce(source)
-                state.summon(player, card, slot, pending=pending)
+                pending.pop(source, None)
+                state.summon(
+                    player, card, slot, pending=tuple(pending), buzzard_queue=buzzard_queue
+                )
         elif source.id == ids.DEMOLISHER:
             targets = [c for c in [*enemy.board, enemy.hero] if c.health and c not in pending]
             if targets:
@@ -162,6 +190,12 @@ def _start_queue(state: State) -> None:
                 state.restore(source, state.rng.choice(wounded), 3)
         elif source.id == ids.NAT_PAGLE and state.rng.index(2) == 0:
             state.draw(player)
+    # Poultryizer triggers Buzzard without activating Sword of Justice or Knife
+    # Juggler. A minion pulled by Alarm-o-Bot and transformed in this phase
+    # counts once, in its final form, before mortally wounded minions leave play.
+    if buzzard_queue:
+        for card in sorted(buzzard_queue, key=lambda c: c.play_order):
+            state.trigger_buzzards(card, include_dying=True)
     for card in pending:
         if card.zone == "board":
             card.damage = card.max_health

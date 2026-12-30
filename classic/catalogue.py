@@ -7,8 +7,6 @@ from importlib.resources import files
 from types import MappingProxyType
 from typing import Any
 
-from . import ids
-
 
 @dataclass(frozen=True, slots=True)
 class Definition:
@@ -69,7 +67,7 @@ POWERS = {
     for d in CARDS.values()
     if d.card_id.startswith("HP_" + d.card_class + "_")
 }
-BANNED = frozenset({ids.GELBIN_MEKKATORQUE, ids.ELITE_TAUREN_CHIEFTAIN})
+BANNED: frozenset[str] = frozenset()
 
 
 def lookup(card_id: str) -> Definition:

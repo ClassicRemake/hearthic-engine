@@ -84,6 +84,8 @@ TARGETED_POWERS = {
     "HP_SHADOWFORM_2",
     "HP_SHADOWFORM_3",
 }
+# Spells with a minimum board space requirement. Neither summoning
+# Power Chord has that requirement in the June 2014 card definitions.
 SUMMON_SPELLS = {
     ids.MIRROR_IMAGE,
     ids.FERAL_SPIRIT,
@@ -153,7 +155,6 @@ TARGET_GROUPS = {
         ids.IRONBEAK_OWL,
         ids.KIDNAPPER,
         ids.BANANAS,
-        ids.POWER_OF_THE_HORDE,
         ids.SPELLBREAKER,
         ids.DREAM,
         ids.NIGHTMARE,
@@ -211,6 +212,7 @@ TARGET_GROUPS = {
         ids.VOODOO_DOCTOR,
         ids.MORTAL_STRIKE,
         ids.PYROBLAST,
+        ids.ROGUES_DO_IT,
         ids.SHIV,
         ids.SOULFIRE,
         ids.STARFIRE,

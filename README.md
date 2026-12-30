@@ -62,9 +62,10 @@ assert game.decision_player_id == 1
   limits. Use constants such as `ids.FIREBALL` or printed card IDs. For
   example, `lookup("CS2_029")` and `lookup("CORE_CS2_029")` resolve to the
   same Classic definition. `CARDS` maps canonical IDs to immutable definitions.
-- All nine original classes are supported. Of 382 collectibles, 380 are
-  available for constructed play. `BANNED` contains Gelbin Mekkatorque and
-  Elite Tauren Chieftain.
+- All nine original classes and all 382 Classic collectibles are available
+  for constructed play. `BANNED` is an empty frozenset. Gelbin Mekkatorque's
+  inventions and Elite Tauren Chieftain's Power Chords are generated during
+  play and cannot be added to a constructed deck.
 - `Game(deck_a, deck_b, first_player_id=0, seed=None)` deals and waits for
   mulligans. Seat 0 starts by default. An omitted seed generates a fresh
   unsigned 64-bit `game.seed`. To reproduce a match, use the same ordered

@@ -20,9 +20,13 @@ DAMAGE = {
     ids.PYROBLAST: 10,
     ids.SHADOW_BOLT: 4,
     ids.STARFALL: 5,
-    ids.POWER_OF_THE_HORDE: 3,
 }
-DAMAGE_AND_DRAW = {ids.HAMMER_OF_WRATH: 3, ids.SHIV: 1, ids.STARFIRE: 5}
+DAMAGE_AND_DRAW = {
+    ids.HAMMER_OF_WRATH: 3,
+    ids.ROGUES_DO_IT: 4,
+    ids.SHIV: 1,
+    ids.STARFIRE: 5,
+}
 DRAIN = {ids.DRAIN_LIFE: 2, ids.HOLY_FIRE: 5}
 STATS = {
     ids.BLESSING_OF_KINGS: (4, 4),
@@ -272,9 +276,13 @@ def polymorph(play: Play, target: Card) -> None:
     play.state.transform(target, ids.SHEEP)
 
 
-@targeted(ids.CORRUPTION)
-def corruption(play: Play, target: Card) -> None:
-    target.tags["CORRUPTION_CONTROLLER"] = play.player.id + 1
+@targeted(ids.CORRUPTION, ids.NIGHTMARE)
+def destroy_next_turn(play: Play, target: Card) -> None:
+    if play.source.id == ids.NIGHTMARE:
+        target.buff(5, 5)
+    # Keep the first application for each caster. The next play order marks
+    # the boundary without changing the order numbers in existing replays.
+    target.tags.setdefault(f"DESTROY_START_P{play.player.id + 1}", play.state.next_order)
 
 
 @targeted(ids.BLESSING_OF_WISDOM)
@@ -286,12 +294,6 @@ def blessing_of_wisdom(play: Play, target: Card) -> None:
 @targeted(ids.ANCESTRAL_SPIRIT)
 def ancestral_spirit(play: Play, target: Card) -> None:
     target.tags["ANCESTRAL_SPIRIT"] = target.tag("ANCESTRAL_SPIRIT") + 1
-
-
-@targeted(ids.NIGHTMARE)
-def nightmare(play: Play, target: Card) -> None:
-    target.buff(5, 5)
-    target.tags[f"NIGHTMARE_DESTROY_P{play.player.id + 1}"] = 1
 
 
 @targeted(ids.POWER_OVERWHELMING)

@@ -15,6 +15,14 @@ SUMMONS = {
     ids.FERAL_SPIRIT: (ids.SPIRIT_WOLF, 2),
 }
 COMPANIONS = (ids.MISHA, ids.LEOKK, ids.HUFFER)
+HORDE_WARRIORS = (
+    ids.FROSTWOLF_GRUNT,
+    ids.THRALLMAR_FARSEER,
+    ids.SILVERMOON_GUARDIAN,
+    ids.CAIRNE_BLOODHOOF,
+    ids.TAUREN_WARRIOR,
+    ids.SENJIN_SHIELDMASTA,
+)
 HERO_ATTACK = {ids.BITE: (4, 4), ids.CLAW: (2, 2), ids.HEROIC_STRIKE: (4, 0)}
 BOARD_DAMAGE = {
     ids.ARCANE_EXPLOSION: 1,
@@ -195,22 +203,26 @@ def shadowform(play: Play) -> None:
         )
 
 
-@untargeted(*SUMMONS)
+@untargeted(*SUMMONS, ids.I_AM_MURLOC)
 def summons(play: Play) -> None:
     player = play.player
-    token, count = SUMMONS[play.source.id]
+    if play.source.id == ids.I_AM_MURLOC:
+        token, count = ids.MURLOC, play.state.rng.choice((3, 4, 5))
+    else:
+        token, count = SUMMONS[play.source.id]
     for _ in range(count):
         if not player.full:
             play.state.summon(player, token)
 
 
-@untargeted(ids.ANIMAL_COMPANION)
-def animal_companion(play: Play) -> None:
+@untargeted(ids.ANIMAL_COMPANION, ids.POWER_OF_THE_HORDE)
+def summon_random_minion(play: Play) -> None:
     state = play.state
     player = play.player
-    companion = state.rng.choice(COMPANIONS)
+    pool = COMPANIONS if play.source.id == ids.ANIMAL_COMPANION else HORDE_WARRIORS
+    minion = state.rng.choice(pool)
     if not player.full:
-        state.summon(player, companion)
+        state.summon(player, minion)
 
 
 @untargeted(ids.MINDGAMES)

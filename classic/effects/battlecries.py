@@ -19,6 +19,8 @@ COMPANIONS = {
     ids.SILVER_HAND_KNIGHT: ids.SQUIRE,
     ids.DRAGONLING_MECHANIC: ids.MECHANICAL_DRAGONLING,
 }
+INVENTIONS = (ids.HOMING_CHICKEN, ids.REPAIR_BOT, ids.EMBOLDENER_3000, ids.POULTRYIZER)
+POWER_CHORDS = (ids.I_AM_MURLOC, ids.ROGUES_DO_IT, ids.POWER_OF_THE_HORDE)
 
 
 @targeted(*DAMAGE)
@@ -160,6 +162,18 @@ def master_of_disguise(play: Play, target: Card) -> None:
 @untargeted(*COMPANIONS)
 def summon_companion(play: Play) -> None:
     play.state.summon_right(play.source, COMPANIONS[play.source.id])
+
+
+@untargeted(ids.GELBIN_MEKKATORQUE)
+def gelbin_mekkatorque(play: Play) -> None:
+    if not play.player.full:
+        play.state.summon_right(play.source, play.state.rng.choice(INVENTIONS))
+
+
+@untargeted(ids.ELITE_TAUREN_CHIEFTAIN)
+def elite_tauren_chieftain(play: Play) -> None:
+    for player in (play.player, play.enemy):
+        play.state.give(player, play.state.rng.choice(POWER_CHORDS))
 
 
 @untargeted(ids.DEFIAS_RINGLEADER)

@@ -12,7 +12,7 @@ class CatalogueTests(unittest.TestCase):
         collectibles = [d for d in CARDS.values() if d.collectible]
         self.assertEqual(len(collectibles), 382)
         self.assertEqual(len(POWERS), 9)
-        self.assertEqual(BANNED, {ids.GELBIN_MEKKATORQUE, ids.ELITE_TAUREN_CHIEFTAIN})
+        self.assertEqual(BANNED, frozenset())
         for d in collectibles:
             self.assertIn(d.card_id, vars(ids).values())
             if d.type == "SPELL" and "SECRET" not in d.keywords:
@@ -27,7 +27,7 @@ class CatalogueTests(unittest.TestCase):
             Deck("Mage", ["CORE_CS2_029", *MAGE.cards[1:]])
 
     def test_constructed_deck_validation(self):
-        for invalid in (ids.FIERY_WAR_AXE, ids.THE_COIN, ids.GELBIN_MEKKATORQUE, "unknown"):
+        for invalid in (ids.FIERY_WAR_AXE, ids.THE_COIN, "unknown"):
             with self.subTest(invalid), self.assertRaises(ValueError):
                 Deck("Mage", [invalid, *MAGE.cards[1:]])
         with self.assertRaisesRegex(ValueError, "Too many"):
