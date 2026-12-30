@@ -132,7 +132,6 @@ def snapshot(state: State, viewer: int | None = None) -> dict[str, Any]:
     tracking_player = state.active.id if state.tracking else -1
     show_offer = viewer is None or viewer == tracking_player
     result: dict[str, Any] = {
-        "projector_version": 1,
         "turn": state.turn,
         "step": "MAIN_ACTION" if state.phase == "MAIN" else state.phase,
         "state": "COMPLETE" if state.over else "RUNNING",

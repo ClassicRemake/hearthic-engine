@@ -239,7 +239,9 @@ def main() -> None:
             output.replace(path)
     except (OSError, ValueError) as error:
         parser.exit(1, f"Could not prepare Hearthic data: {error}\n")
-    print(f"Prepared {len(data['cards'])} definitions and {len(data['aliases'])} aliases in {path}")
+    print(
+        f"Prepared {len(data['cards'])} definitions and {len(data['aliases'])} aliases in {path.parent}"
+    )
 
 
 if __name__ == "__main__":

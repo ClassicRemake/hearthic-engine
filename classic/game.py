@@ -14,7 +14,7 @@ from .actions import Action
 from .catalogue import BANNED, CARDS, POWERS, lookup
 from .combat import attack
 from .play import play, use_power
-from .state import CURRENT_RULES_VERSION, State
+from .state import State
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,9 +48,7 @@ class Deck:
 class Game:
     """A synchronous two-player match. Send legal actions to step(), one at a time."""
 
-    rules_version = CURRENT_RULES_VERSION
-    supported_rules_versions = (8, CURRENT_RULES_VERSION)
-    shuffle_version = 2
+    _state_type = State
 
     def __init__(
         self,
@@ -59,7 +57,6 @@ class Game:
         *,
         seed: int | None = None,
         first_player_id: int = 0,
-        rules_version: int = CURRENT_RULES_VERSION,
     ):
         self._deal(
             (first.cards, second.cards),
@@ -67,7 +64,6 @@ class Game:
             (POWERS[first.hero_class], POWERS[second.hero_class]),
             first_player_id,
             seed,
-            rules_version,
         )
 
     @classmethod
@@ -79,11 +75,10 @@ class Game:
         hero_power_ids: tuple[str, str],
         first_player_id: int = 0,
         seed: int | None = None,
-        rules_version: int = CURRENT_RULES_VERSION,
     ) -> Game:
         """Deal explicit lists and loadouts, bypassing constructed deck restrictions."""
         game = cls.__new__(cls)
-        game._deal(deck_ids, hero_ids, hero_power_ids, first_player_id, seed, rules_version)
+        game._deal(deck_ids, hero_ids, hero_power_ids, first_player_id, seed)
         return game
 
     def _deal(
@@ -93,10 +88,7 @@ class Game:
         powers: tuple[str, str],
         first_player_id: int,
         seed: int | None,
-        rules_version: int,
     ) -> None:
-        if type(rules_version) is not int or rules_version not in self.supported_rules_versions:
-            raise ValueError("Unsupported game rules version")
         if type(first_player_id) is not int or first_player_id not in (0, 1):
             raise ValueError("The first player must be 0 or 1")
         if seed is None:
@@ -106,8 +98,7 @@ class Game:
         if len(decks) != 2 or len(heroes) != 2 or len(powers) != 2:
             raise ValueError("Provide two decks, heroes and powers")
         self.seed = seed
-        self.rules_version = rules_version
-        self._state = state = State(seed, first_player_id, rules_version)
+        self._state = state = self._state_type(seed, first_player_id)
         opening = random.Random(f"opening-shuffle:{seed}")
         for p, deck, hero, power in zip(state.players, decks, heroes, powers):
             if hero not in CARDS or CARDS[hero].type != "HERO":

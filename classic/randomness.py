@@ -1,4 +1,4 @@
-"""Gameplay randomness compatible with the original Linux engine.
+"""Deterministic randomness for card effects, draws and shuffles.
 
 The opening deal uses Python's string-seeded shuffle. Subsequent choices use
 MT19937-64, a different generator from Python's 32-bit Mersenne Twister.
@@ -49,7 +49,7 @@ class RandomStream:
         return values[self.index(len(values))]
 
     def shuffle(self, values: list[T]) -> None:
-        """libstdc++ consumes one random number per pair of swaps for small decks."""
+        """Sample two swap positions per random draw."""
         size = len(values)
         if size < 2:
             return

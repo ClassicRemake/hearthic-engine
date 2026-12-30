@@ -10,20 +10,9 @@ from .deaths import resolve_deaths
 from .model import HAND_LIMIT, Card, Player, Zone
 from .randomness import RandomStream
 
-CURRENT_RULES_VERSION = 9
-
-
-def _v8_enrage_allowed(target: Card, amount: int) -> bool:
-    """Reproduce the old survival and first-hit checks for saved v8 matches."""
-    was_undamaged = target.damage == amount
-    if target.id == ids.GROMMASH_HELLSCREAM:
-        return was_undamaged
-    return target.health > 0 and (target.id != ids.AMANI_BERSERKER or was_undamaged)
-
 
 class State:
-    def __init__(self, seed: int, first: int, rules_version: int = CURRENT_RULES_VERSION):
-        self.rules_version = rules_version
+    def __init__(self, seed: int, first: int):
         self.rng = RandomStream(seed)
         self.players = (Player(0), Player(1))
         self.players[0].enemy, self.players[1].enemy = self.players[::-1]
@@ -380,11 +369,14 @@ class State:
                 and (trigger is not target or attacker.type == "HERO")
             ):
                 trigger.buff(1, source=trigger.instance_id + ":frothing_damage")
-        # A lethal hit grants Enrage before the queue reaches the death phase.
-        if self.rules_version >= 9 or _v8_enrage_allowed(target, amount):
-            target.enrage()
+        self._enrage_on_hit(target, amount)
         if target.health and target.active(ids.GURUBASHI_BERSERKER):
             target.buff(3)
+
+    @staticmethod
+    def _enrage_on_hit(target: Card, amount: int) -> None:
+        # A lethal hit grants Enrage before the queue reaches the death phase.
+        target.enrage()
 
     def restore(self, source: Card, target: Card, amount: int) -> int:
         if source.type in ("SPELL", "HERO_POWER"):

@@ -67,9 +67,8 @@ assert game.decision_player_id == 1
   Elite Tauren Chieftain.
 - `Game(deck_a, deck_b, first_player_id=0, seed=None)` deals and waits for
   mulligans. Seat 0 starts by default. An omitted seed generates a fresh
-  unsigned 64-bit `game.seed`. To reproduce a match, keep both ordered deck
-  lists, the starting seat, the seed, the rules and shuffle versions, and the
-  sequence of accepted actions.
+  unsigned 64-bit `game.seed`. To reproduce a match, use the same ordered
+  decks, starting seat and seed, then submit the same actions in order.
 - `Game.new_game(deck_ids=(...), hero_ids=(...), hero_power_ids=(...), ...)`
   accepts explicit pairs of decks and loadouts for custom matches. It bypasses
   constructed restrictions. For example, a Mage loadout uses `"HERO_MAGE"`
@@ -93,11 +92,11 @@ dictionary omitting fields with default values.
 | `end_turn` | No extra fields. End and start triggers, refresh and draw resolve automatically. |
 | `concede` | Either seat can concede before completion. This action is separate from the offered moves. |
 
-Player IDs are **0 and 1**. The snapshot's `players` keys are **"1" and "2"**
-and `controller` numbers are one-based for compatibility. Actions refer to the
-integer `entity_id`, with 0 for no target. The string `card_id` identifies the
-printed definition and `instance_id` identifies a physical card in the event
-log. A minion's action `position` is a zero-based insertion index. Omitting it
+Player IDs are **0 and 1**. The snapshot uses **"1" and "2"** as `players`
+keys and counts `controller` values from 1. Actions use integer `entity_id`
+values, with 0 for no target. The string `card_id` identifies the printed
+definition and `instance_id` identifies a physical card in the event log.
+A minion's action `position` is a zero-based insertion index. Omitting it
 appends the minion. The resulting `zone_position` starts at 1.
 
 Invalid actions raise `IllegalAction` before any rules or randomness run.
@@ -126,12 +125,6 @@ hidden information. The `start_game` shortcut skips both mulligans and is
 never offered to a player.
 
 ## Working on the rules
-
-The current engine uses Hearthic rules v9 and opening shuffle v2.
-Pass `rules_version=8` when restoring a v8 match to reproduce its Enrage
-timing. New matches grant Enrage as soon as damage lands, even when the hit
-would be lethal. Earlier versions, forced replay outcomes, search and
-hidden-card inference are outside this package.
 
 - [game.py](classic/game.py) owns each match. [actions.py](classic/actions.py)
   enumerates choices and validates submissions against the same rules.
@@ -168,8 +161,9 @@ corrections and maps alternate card IDs to their Classic equivalents.
 The local file lives under `~/.cache/hearthic-engine/`. To choose another
 directory, set `HEARTHIC_DATA_DIR` for both setup and simulation.
 
-For offline setup, supply an unchanged copy of
-[build 233275, enUS](https://api.hearthstonejson.com/v1/233275/enUS/cards.json).
+For offline setup, save a copy of the
+[English card data](https://api.hearthstonejson.com/v1/233275/enUS/cards.json)
+and pass the unmodified file to the setup tool.
 
 ```sh
 python3 -m hearthic_data --source /path/to/cards.json

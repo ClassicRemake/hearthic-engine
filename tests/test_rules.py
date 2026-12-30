@@ -108,6 +108,13 @@ class Actions(Position):
 
 
 class Timing(Position):
+    def test_enrage_applies_before_deaths_and_ends_on_full_healing(self):
+        worgen = self.place(ids.RAGING_WORGEN)
+        self.state.damage(None, worgen, 3)
+        self.assertEqual((worgen.health, worgen.attack, worgen.has("WINDFURY")), (0, 4, True))
+        self.state.restore(self.player.hero, worgen, 3)
+        self.assertEqual((worgen.health, worgen.attack, worgen.has("WINDFURY")), (3, 3, False))
+
     def test_swipe_applies_armor_after_splash(self):
         self.place(ids.ARMORSMITH, self.enemy)
         victim = self.place(ids.CHILLWIND_YETI, self.enemy)
