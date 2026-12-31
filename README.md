@@ -1,62 +1,40 @@
 # Hearthic Engine
 
-Hearthic Engine is a headless Python simulator for Hearthstone Classic. Use it
-to test card interactions, reproduce a sequence of moves or compare strategies
-in offline AI experiments.
-
-**Hearthic Engine is not intended to replace [Hearthstone](https://hearthstone.blizzard.com/).**
-This repository provides a Python API. It includes no graphical user interface
-(GUI), game client, multiplayer server, artwork or audio. The simulator never
-connects to the official client or Blizzard's game servers.
+Hearthic is a standalone, headless Python rules engine for
+[Hearthstone Classic](https://hearthstone.blizzard.com/). It validates decks,
+deals hands and resolves each action you submit. A match runs entirely
+offline and uses only the Python standard library.
 
 Hearthic is an independent fan project. Blizzard Entertainment has no
 affiliation with this project and does not endorse it.
 
-## Run a simulation
+## Setup
 
-Use Python 3.10 or later. From a source checkout, run the following commands
-with the Python standard library alone.
+Use Python 3.10 or later. From the repository root, install the package in
+a virtual environment and prepare the [local card data](#card-data-and-licence).
 
 ```sh
+python3 -m pip install .
 python3 -m hearthic_data
-python3 -m examples.opening
-python3 -m unittest discover -s tests
 ```
 
-The first command prepares the [local card data](#card-data-and-licence) once.
-The example and tests then run offline. The [example](examples/opening.py)
-prints a board containing Mana Wyrm after the first turn. Its two deck lists
-come from the source checkout.
-
-To use the engine in another project, run `python3 -m pip install .` in a
-virtual environment. The installed package includes `classic` and the
-`hearthic_data` setup tool. Both the checkout and the package use the same
-local data.
-
-## Inspect an opening turn
-
-This example uses the decks in the checkout. The seed fixes the opening hands
-and lets a test reproduce the same play.
-
-```python
-from classic import Action, Game, ids
-from examples.opening import MAGE, WARRIOR
-
-game = Game(MAGE, WARRIOR, seed=42)
-game.step(Action("mulligan", 0))  # Keep the opening hand.
-game.step(Action("mulligan", 1))
-
-view = game.view(0)
-hand = view["players"]["1"]["hand"]
-wyrm = next(card for card in hand if card["card_id"] == ids.MANA_WYRM)
-play = next(move for move in view["legal_actions"] if move["source"] == wyrm["entity_id"])
-events = game.step(play, detailed=True)
-assert events[0]["type"] == "CARD_PLAYED"
-game.step(Action("end_turn", 0))
-assert game.decision_player_id == 1
-```
+You can skip the installation step when importing directly from the checkout.
+The checkout and installed package share the same local catalogue. Only the
+one-time data setup needs a download unless you supply a local file.
 
 ## Start a match
+
+Pass two lists of 30 card IDs to create a constructed match. Both players
+choose which cards to replace before the first turn begins.
+
+```python
+from classic import Deck, Game
+
+def start_match(mage_cards: list[str], warrior_cards: list[str]) -> Game:
+    mage = Deck("Mage", mage_cards)
+    warrior = Deck("Warrior", warrior_cards)
+    return Game(mage, warrior)
+```
 
 - `Deck("Mage", card_ids)` validates class, availability, 30 cards and copy
   limits. Use constants such as `ids.FIREBALL` or printed card IDs. For
@@ -120,12 +98,12 @@ also `None`.
   and minion deaths. This log summarizes the before and after positions.
   The engine keeps no running match history.
 
-When comparing strategies, give each agent only its own view. Keep the seed,
-full snapshot and event log with the experiment runner to avoid revealing
-hidden information. The `start_game` shortcut skips both mulligans and is
-never offered to a player.
+Use `game.view(player_id)` to share a position with a player. Keep the seed,
+full snapshot and detailed events private because they can reveal hidden
+cards. The `start_game` shortcut skips both mulligans and is never offered
+to a player.
 
-## Working on the rules
+## Engine structure
 
 - [game.py](classic/game.py) owns each match. [actions.py](classic/actions.py)
   enumerates choices and validates submissions against the same rules.
@@ -133,20 +111,18 @@ never offered to a player.
   [model.py](classic/model.py) computes current stats from physical cards,
   enchantments and live auras.
 - [state.py](classic/state.py) centralizes zone moves, damage, healing, draws
-  and summons. [deaths.py](classic/deaths.py) processes simultaneous deaths.
+  and summons. [deaths.py](classic/deaths.py) removes each wave of casualties
+  together and resolves the individual deaths in play order.
+- [listeners.py](classic/listeners.py) checks that the original ability is
+  still present when its turn comes. [triggers.py](classic/triggers.py)
+  captures play and summon listeners before placement. A Battlecry can change
+  the entering minion or summon another one before the first summon finishes.
 - [play.py](classic/play.py), [combat.py](classic/combat.py) and
   [turns.py](classic/turns.py) define trigger order. [effects/](classic/effects/)
   contains individual spell and Battlecry handlers.
 - [randomness.py](classic/randomness.py) owns the gameplay random stream.
   [views.py](classic/views.py) and [events.py](classic/events.py) project
   observations without driving the rules.
-
-For a new targeted spell, update the data conversion and ID, specify its
-target group in `actions.py`, then register a handler with `@targeted` in
-`effects/targeted.py`. Use the shared state operations for effects and
-`state.rng` for random choices. Add a small interaction test in
-[tests/test_rules.py](tests/test_rules.py). Public API examples and match
-tests live in [tests/test_game.py](tests/test_game.py).
 
 ## Card data and licence
 

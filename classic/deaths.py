@@ -1,11 +1,12 @@
-"""Death phases. Remove a whole batch before any of its triggers resolve."""
+"""Remove a whole wave, then resolve each death and its reactions in entry order."""
 
 from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
 from . import ids
-from .model import Card
+from .listeners import Listener, age
+from .model import DEATHRATTLES, Card
 
 if TYPE_CHECKING:
     from .state import State
@@ -30,98 +31,132 @@ def _leave_play(state: State, card: Card, attack: int, health: int) -> None:
     state.move(card, "graveyard", to=state.players[card.owner_id])
     # Deathrattles resolve for the last controller, even in the owner's graveyard.
     card.player = controller
+    card.death_record = True
     if attack or health:
         card.buff(attack, health)
     card.tags.pop("STEALTH_UNTIL_NEXT_TURN", None)
     if not card.tags.pop("PRESERVE_ENRAGE_ON_DEATH", 0):
         card.remove_enrage()
-    if card.id == ids.FROTHING_BERSERKER and state.attacker is None:
-        card.modifiers = [
-            m for m in card.modifiers if m.source != card.instance_id + ":frothing_damage"
-        ]
 
 
-def _deathrattles(state: State, dead: Card, right: list[Card]) -> bool:
+def _printed(state: State, dead: Card, right: list[Card]) -> list[Card]:
     p = dead.player
-    tokens = []
-    if not dead.silenced:
-        for token in TOKENS.get(dead.id, ()):
-            if not p.full:
-                tokens.append(state.summon(p, token, _position(dead, right)))
-        if dead.id == ids.SYLVANAS_WINDRUNNER:
-            living = [c for c in p.enemy.board if c.health]
-            if living:
-                state.take_control(state.rng.choice(living), p)
-        elif dead.id == ids.TIRION_FORDRING:
-            state.equip(p, ids.ASHBRINGER)
+    tokens: list[Card] = []
+    if dead.silenced:
+        return tokens
+    for token in TOKENS.get(dead.id, ()):
+        placed = state.summon(p, token, _position(dead, right))
+        if placed:
+            tokens.append(placed)
+    if dead.id == ids.SYLVANAS_WINDRUNNER:
+        living = [c for c in p.enemy.board if c.living]
+        if living:
+            state.take_control(state.rng.choice(living), p)
+    elif dead.id == ids.TIRION_FORDRING:
+        state.equip(p, ids.ASHBRINGER)
+    elif dead.id in (ids.LOOT_HOARDER, ids.BLOODMAGE_THALNOS):
+        state.draw(p)
+    elif dead.id == ids.LEPER_GNOME:
+        state.damage(dead, p.enemy.hero, 2)
+    elif dead.id == ids.ABOMINATION:
+        state.damage_group(dead, [(c, 2) for c in state.characters])
+    elif dead.id == ids.THE_BEAST:
+        state.summon(p.enemy, ids.PIP_QUICKWIT)
+    return tokens
 
-    redemption = p.secret(ids.REDEMPTION) if p is not state.active else None
+
+def _react(state: State, listener: Listener) -> None:
+    if not listener.active():
+        return
+    card = listener.card
+    if card.id == ids.CULT_MASTER:
+        state.draw(card.player)
+    elif card.id == ids.SCAVENGING_HYENA:
+        card.buff(2, 1)
+    elif card.id == ids.FLESHEATING_GHOUL:
+        card.buff(1)
+
+
+def _resolve(
+    state: State,
+    dead: Card,
+    entered: tuple[int, int],
+    right: list[Card],
+    observers: list[Listener],
+) -> None:
+    p = dead.player
+    # Merge printed and granted Deathrattles with surviving observers. Consecutive
+    # grants can share a date, meaning "before the next permanent of this age".
+    pending = iter(observers)
+    current = next(pending, None)
+    while current and (current.play_order, current.card.entity_id) < entered:
+        _react(state, current)
+        current = next(pending, None)
+
+    tokens = _printed(state, dead, right)
+    for grant in dead.modifiers:
+        if grant.keyword not in DEATHRATTLES:
+            continue
+        while current and current.play_order < grant.order:
+            _react(state, current)
+            current = next(pending, None)
+        if grant.keyword == "ANCESTRAL_SPIRIT":
+            state.summon(p, dead.id, _position(dead, tokens + right))
+        else:
+            token = state.summon(p, ids.SOUL_OF_THE_FOREST_TREANT, _position(dead, right))
+            if token:
+                tokens.append(token)
+    if current:
+        _react(state, current)
+    for listener in pending:
+        _react(state, listener)
+
+    redemption = p.secret(ids.REDEMPTION) if p is not state.active and not p.full else None
     if redemption:
         state.reveal(redemption)
-
-    if dead.active(ids.LOOT_HOARDER) or dead.active(ids.BLOODMAGE_THALNOS):
-        state.draw(p)
-    elif dead.active(ids.LEPER_GNOME):
-        state.damage(dead, p.enemy.hero, 2)
-    elif dead.active(ids.ABOMINATION):
-        for target in state.characters:
-            if target.type == "HERO" or target.health:
-                state.damage(dead, target, 2)
-    elif dead.active(ids.THE_BEAST) and not p.enemy.full:
-        state.summon(p.enemy, ids.PIP_QUICKWIT)
-
-    # Enchantments granted after Silence still work. Ancestral Spirit places
-    # the parent to the left of the printed Deathrattle's tokens.
-    for _ in range(dead.tag("ANCESTRAL_SPIRIT")):
-        if not p.full:
-            state.summon(p, dead.id, _position(dead, tokens + right))
-    for _ in range(dead.tag("SOUL_OF_FOREST")):
-        if not p.full:
-            state.summon(p, ids.SOUL_OF_THE_FOREST_TREANT, _position(dead, right))
-    return redemption is not None
-
-
-def _batch(state: State, dying: list[Card]) -> None:
-    dying.sort(key=lambda c: (c.play_order, c.entity_id))
-    right = {c: c.player.board[c.position + 1 :] for c in dying}
-    bonuses = {c: (c.attack_aura, c.health_aura) for c in dying}
-    for dead in dying:
-        _leave_play(state, dead, *bonuses[dead])
-
-    revivals = []
-    for dead in dying:
-        # A newly summoned observer cannot react to the death that created it.
-        present = set(state.minions)
-        if _deathrattles(state, dead, right[dead]):
-            revivals.append(dead)
-        for trigger in dead.player.board:
-            if trigger not in present:
-                continue
-            if trigger.active(ids.CULT_MASTER):
-                state.draw(dead.player)
-            if trigger.active(ids.SCAVENGING_HYENA) and dead.tribe == "BEAST":
-                trigger.buff(2, 1)
-        for trigger in state.minions:
-            if trigger in present and trigger.active(ids.FLESHEATING_GHOUL):
-                trigger.buff(1)
-
-    for dead in revivals:
-        if not dead.player.full:
-            copy = state.summon(dead.player, dead.id, _position(dead, right[dead]))
+        copy = state.summon(p, dead.id, _position(dead, right))
+        if copy:
             copy.damage = max(0, copy.max_health - 1)
             if copy.damage:
                 copy.enrage()
 
 
+def _batch(state: State, dying: list[Card]) -> None:
+    dying.sort(key=age)
+    layout = {c: (age(c), c.player.board[c.position + 1 :]) for c in dying}
+    bonuses = {c: (c.attack_aura, c.health_aura) for c in dying}
+    for dead in dying:
+        if dead.destroyed:
+            dead.damage = dead.max_health
+    for dead in dying:
+        _leave_play(state, dead, *bonuses[dead])
+
+    # Capture the entire wave before a summon or control change can add a listener.
+    survivors = sorted(state.minions, key=age)
+    queues = {
+        dead: [
+            Listener(c)
+            for c in survivors
+            if c.active(ids.FLESHEATING_GHOUL)
+            or (
+                c.player is dead.player
+                and (
+                    c.active(ids.CULT_MASTER)
+                    or (c.active(ids.SCAVENGING_HYENA) and dead.tribe == "BEAST")
+                )
+            )
+        ]
+        for dead in dying
+    }
+    for dead in dying:
+        _resolve(state, dead, *layout[dead], queues[dead])
+
+
 def resolve_deaths(state: State) -> None:
     while True:
-        dying = [m for m in state.minions if not m.health]
+        dying = [m for m in state.minions if not m.living]
         if dying:
             _batch(state, dying)
-        for player in state.players:
-            for secret in player.secrets.copy():
-                if secret.tags.pop("PENDING_ICE_BLOCK", 0):
-                    state.reveal(secret)
         defeated = [p for p in state.players if not p.hero.health]
         if defeated:
             state.finish(None if len(defeated) == 2 else defeated[0].enemy.id)

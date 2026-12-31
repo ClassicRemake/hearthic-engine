@@ -1,6 +1,6 @@
 """One effect per card and targeting mode. A Choose One card can have both."""
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 
 from ..model import Card, Player
@@ -28,6 +28,11 @@ class Play:
 
     def spell_hit(self, target: Card, amount: int) -> None:
         self.state.damage(self.source, target, self.player.spell_damage(amount))
+
+    def spell_hits(self, targets: Iterable[Card], base: int) -> None:
+        """Resolve simultaneous spell hits before any of their reactions."""
+        amount = self.player.spell_damage(base)
+        self.state.damage_group(self.source, [(target, amount) for target in targets])
 
 
 Targeted = Callable[[Play, Card], None]

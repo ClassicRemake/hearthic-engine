@@ -6,40 +6,12 @@ from .catalogue import power_id
 from .effects import resolve
 from .model import Card, Player
 from .state import State
+from .triggers import PlayTriggers
 
 
 def _spend(p: Player, amount: int) -> None:
     p.temp_mana = max(0, p.temp_mana - amount)
     p.mana -= amount
-
-
-def _on_play(state: State, source: Card, friendly: list[Card], enemy: list[Card]) -> None:
-    p = state.active
-    for trigger in friendly:
-        if trigger.zone != "board" or trigger.silenced:
-            continue
-        if trigger.id == ids.QUESTING_ADVENTURER:
-            trigger.buff(1, 1)
-        elif trigger.id == ids.ILLIDAN_STORMRAGE:
-            state.summon_right(trigger, ids.XAVIAN_SATYR)
-        if source.type != "SPELL":
-            continue
-        if trigger.id == ids.VIOLET_TEACHER:
-            state.summon_right(trigger, ids.VIOLET_APPRENTICE)
-        elif trigger.id == ids.LOREWALKER_CHO:
-            state.give(p.enemy, source.id)
-        elif trigger.id == ids.ARCHMAGE_ANTONIDAS:
-            state.give(p, ids.FIREBALL)
-        elif trigger.id == ids.GADGETZAN_AUCTIONEER:
-            state.draw(p, check_deaths=True)
-        elif trigger.id == ids.MANA_ADDICT:
-            trigger.buff(2, temporary=True)
-        elif trigger.id == ids.MANA_WYRM:
-            trigger.buff(1)
-    if source.type == "SPELL":
-        for trigger in enemy:
-            if trigger.zone == "board" and trigger.active(ids.LOREWALKER_CHO):
-                state.give(p.enemy, source.id)
 
 
 def _minion_secrets(state: State, source: Card, original_id: str) -> None:
@@ -53,21 +25,18 @@ def _minion_secrets(state: State, source: Card, original_id: str) -> None:
             break
         if secret.zone != "secrets":
             continue
-        if secret.id == ids.MIRROR_ENTITY and target.health and not defender.full:
+        if secret.id == ids.MIRROR_ENTITY and target.living and not defender.full:
             state.reveal(secret)
             if jaraxxus:
                 state.summon(defender, original_id)
             else:
                 state.summon_copy(defender, source)
-            state.deaths()
         elif secret.id == ids.REPENTANCE:
             state.reveal(secret)
             target.set_health(1)
-        elif secret.id == ids.SNIPE:
+        elif secret.id == ids.SNIPE and target.living:
             state.reveal(secret)
             state.damage(secret, target, defender.spell_damage(4))
-    if secrets:
-        state.deaths()
 
 
 def play(state: State, source: Card, target: Card | None, position: int, choice: str) -> None:
@@ -75,8 +44,6 @@ def play(state: State, source: Card, target: Card | None, position: int, choice:
     printed = source.definition
     secret = "SECRET" in printed.keywords
     spell = printed.type == "SPELL"
-    friendly = sorted(p.board, key=lambda c: c.play_order)
-    enemy = p.enemy.board.copy()
     _spend(p, source.cost)
     p.cards_played += 1
     if secret:
@@ -89,18 +56,18 @@ def play(state: State, source: Card, target: Card | None, position: int, choice:
             state.move(source, "graveyard")
             return
 
+    triggers = PlayTriggers(state, source, p, played=True)
     p.overload_owed += printed.overload
     if printed.type == "MINION":
         p.minions_played += 1
         source.entered_play = state.turn
         state.move(source, "board", position)
-        state.grant_charge(source)
     elif printed.type == "WEAPON":
         state.equip(p, source)
     else:
         state.move(source, "secrets" if secret else "removed")
 
-    _on_play(state, source, friendly, enemy)
+    triggers.opening()
     if spell and target and target.type == "MINION" and not p.enemy.full:
         bender = p.enemy.secret(ids.SPELLBENDER)
         if bender:
@@ -109,24 +76,11 @@ def play(state: State, source: Card, target: Card | None, position: int, choice:
     resolve(state, source, target, choice)
     state.deaths()
 
-    # Secrets see the result of the Battlecry. A killed or stolen minion
-    # never reaches the original controller's after-summon triggers.
+    # After-summon reactions and play Secrets share the next death check.
     if not state.over and printed.type == "MINION":
+        triggers.after_summon()
         _minion_secrets(state, source, printed.card_id)
-        if not state.over and source.zone == "board" and source.player is p:
-            state.after_summon(source, p)
-    if secret:
-        for trigger in friendly + enemy:
-            if trigger.zone == "board" and trigger.active(ids.SECRETKEEPER):
-                trigger.buff(1, 1)
-    if printed.overload:
-        for trigger in friendly:
-            if trigger.zone == "board" and trigger.active(ids.UNBOUND_ELEMENTAL):
-                trigger.buff(1, 1)
-    if spell:
-        for trigger in friendly:
-            if trigger.zone == "board" and trigger.active(ids.WILD_PYROMANCER):
-                state.damage_group(trigger, [(m, 1) for m in state.minions])
+    triggers.after_play()
     state.deaths()
     if spell and not secret and source is not state.tracking_source and source.zone == "removed":
         state.move(source, "graveyard")

@@ -52,7 +52,7 @@ def direct_damage(play: Play, target: Card) -> None:
 @targeted(*DAMAGE_AND_DRAW)
 def damage_and_draw(play: Play, target: Card) -> None:
     play.spell_hit(target, DAMAGE_AND_DRAW[play.source.id])
-    play.state.draw(play.player, check_deaths=True)
+    play.state.draw(play.player)
 
 
 @targeted(*DRAIN)
@@ -81,11 +81,16 @@ def silence(play: Play, target: Card) -> None:
     play.state.silence(target)
 
 
+def _freeze(target: Card) -> None:
+    # Lethal damage leaves the target in play until the next death check.
+    if target.zone in ("board", "hero"):
+        target.tags["FROZEN"] = 1
+
+
 @targeted(ids.FROST_SHOCK, ids.FROSTBOLT)
 def damage_and_freeze(play: Play, target: Card) -> None:
     play.spell_hit(target, 1 if play.source.id == ids.FROST_SHOCK else 3)
-    if target.health or target.type == "HERO":
-        target.tags["FROZEN"] = 1
+    _freeze(target)
 
 
 @targeted(ids.ICE_LANCE)
@@ -93,7 +98,7 @@ def ice_lance(play: Play, target: Card) -> None:
     if target.tag("FROZEN"):
         play.spell_hit(target, 4)
     else:
-        target.tags["FROZEN"] = 1
+        _freeze(target)
 
 
 @targeted(ids.EARTH_SHOCK)
@@ -144,7 +149,7 @@ def soulfire(play: Play, target: Card) -> None:
 def wrath(play: Play, target: Card) -> None:
     play.spell_hit(target, 1 if play.choice == "draw" else 3)
     if play.choice == "draw":
-        play.state.draw(play.player, check_deaths=True)
+        play.state.draw(play.player)
 
 
 @targeted(ids.MORTAL_COIL, ids.SLAM)
@@ -152,7 +157,7 @@ def conditional_draw(play: Play, target: Card) -> None:
     coil = play.source.id == ids.MORTAL_COIL
     play.spell_hit(target, 1 if coil else 2)
     if (target.health == 0) == coil:
-        play.state.draw(play.player, check_deaths=True)
+        play.state.draw(play.player)
 
 
 @targeted(ids.BANE_OF_DOOM)
@@ -166,7 +171,7 @@ def bane_of_doom(play: Play, target: Card) -> None:
 
 @targeted(ids.HOLY_WRATH)
 def holy_wrath(play: Play, target: Card) -> None:
-    drawn = play.state.draw(play.player, check_deaths=True)
+    drawn = play.state.draw(play.player)
     if drawn:
         play.spell_hit(target, drawn.definition.cost)
 
@@ -186,7 +191,7 @@ def swipe(play: Play, target: Card) -> None:
     hits.extend(
         (other, player.spell_damage(1)) for other in target.player.characters if other is not target
     )
-    play.state.damage_group(play.source, hits)
+    play.state.damage_group(play.source, hits, primary=target)
 
 
 @targeted(ids.EXPLOSIVE_SHOT)
@@ -202,10 +207,11 @@ def cone_of_cold(play: Play, target: Card) -> None:
     if target.zone == "board":
         slot = target.position
         amount = play.player.spell_damage(1)
-        for other in target.player.board[max(0, slot - 1) : slot + 2]:
+        targets = target.player.board[max(0, slot - 1) : slot + 2]
+        for other in targets:
             play.state.damage(play.source, other, amount)
-            if other.health:
-                other.tags["FROZEN"] = 1
+        for other in targets:
+            _freeze(other)
 
 
 @targeted(ids.BETRAYAL)
@@ -217,11 +223,9 @@ def betrayal(play: Play, target: Card) -> None:
 
 @targeted(ids.SHADOWFLAME)
 def shadowflame(play: Play, target: Card) -> None:
-    player = play.player
-    amount = player.spell_damage(target.attack)
+    attack = target.attack
     target.destroy()
-    for other in player.enemy.board:
-        play.state.damage(play.source, other, amount)
+    play.spell_hits(play.enemy.board, attack)
 
 
 @targeted(ids.HEALING_TOUCH, ids.HOLY_LIGHT, ids.LAY_ON_HANDS)
@@ -258,8 +262,7 @@ def shadow_madness(play: Play, target: Card) -> None:
     state = play.state
     previous = target.player
     if state.take_control(target, play.player):
-        target.tags["RETURN_CONTROLLER_END_TURN"] = previous.id + 1
-        target.tags["RETURN_CONTROLLER_ORDER"] = state.order()
+        state.grant(target, "SHADOW_MADNESS", previous)
         target.buff(
             keyword="CHARGE", temporary=True, source=play.source.instance_id + ":shadow_madness"
         )
@@ -280,20 +283,17 @@ def polymorph(play: Play, target: Card) -> None:
 def destroy_next_turn(play: Play, target: Card) -> None:
     if play.source.id == ids.NIGHTMARE:
         target.buff(5, 5)
-    # Keep the first application for each caster. The next play order marks
-    # the boundary without changing the order numbers in existing replays.
-    target.tags.setdefault(f"DESTROY_START_P{play.player.id + 1}", play.state.next_order)
+    play.state.grant(target, "DESTROY_START", play.player)
 
 
 @targeted(ids.BLESSING_OF_WISDOM)
 def blessing_of_wisdom(play: Play, target: Card) -> None:
-    tag = f"WISDOM_CONTROLLER_{play.player.id}"
-    target.tags[tag] = target.tag(tag) + 1
+    play.state.grant(target, "WISDOM", play.player)
 
 
 @targeted(ids.ANCESTRAL_SPIRIT)
 def ancestral_spirit(play: Play, target: Card) -> None:
-    target.tags["ANCESTRAL_SPIRIT"] = target.tag("ANCESTRAL_SPIRIT") + 1
+    play.state.grant(target, "ANCESTRAL_SPIRIT")
 
 
 @targeted(ids.POWER_OVERWHELMING)
@@ -339,7 +339,7 @@ def inner_fire(play: Play, target: Card) -> None:
 
 @targeted(ids.ANCESTRAL_HEALING)
 def ancestral_healing(play: Play, target: Card) -> None:
-    play.state.restore(play.source, target, target.damage)
+    play.state.restore(play.source, target, target.max_health)
     target.buff(keyword="TAUNT")
 
 
@@ -361,7 +361,7 @@ def mark_of_the_wild(play: Play, target: Card) -> None:
 @targeted(ids.POWER_WORD_SHIELD)
 def power_word_shield(play: Play, target: Card) -> None:
     target.buff(0, 2)
-    play.state.draw(play.player, check_deaths=True)
+    play.state.draw(play.player)
 
 
 @targeted(ids.ROCKBITER_WEAPON)

@@ -131,11 +131,7 @@ def hungry_crab(play: Play, target: Card) -> None:
 
 @targeted(ids.FACELESS_MANIPULATOR)
 def faceless_manipulator(play: Play, target: Card) -> None:
-    play.source.definition = target.definition
-    play.source.tags = target.tags.copy()
-    play.source.damage = target.damage
-    play.source.modifiers = target.modifiers.copy()
-    play.source.summoning_sick = not play.source.has("CHARGE")
+    play.state.copy_form(play.source, target)
 
 
 @targeted(ids.ALEXSTRASZA)
@@ -202,7 +198,7 @@ def onyxia(play: Play) -> None:
 @untargeted(ids.DRUID_OF_THE_CLAW)
 def druid_of_the_claw(play: Play) -> None:
     play.source.definition = CARDS[ids.CAT_FORM if play.choice == "charge" else ids.BEAR_FORM]
-    play.source.summoning_sick = not play.source.has("CHARGE")
+    play.source.form_revision += 1
 
 
 @untargeted(ids.ANCIENT_OF_WAR)
@@ -243,7 +239,7 @@ def lord_jaraxxus(play: Play) -> None:
 
 @untargeted(ids.AZURE_DRAKE, ids.GNOMISH_INVENTOR, ids.NOVICE_ENGINEER)
 def draw_card(play: Play) -> None:
-    play.state.draw(play.player, check_deaths=True)
+    play.state.draw(play.player)
 
 
 @untargeted(ids.ANCIENT_OF_LORE)
@@ -316,17 +312,16 @@ def tinkmaster_overspark(play: Play) -> None:
 def mad_bomber(play: Play) -> None:
     state = play.state
     for _ in range(3):
-        targets = [c for c in state.characters if c is not play.source and c.health]
-        if targets:
-            state.damage(play.source, state.rng.choice(targets), 1)
+        targets = [c for c in state.characters if c is not play.source and c.living]
+        if not targets:
+            break
+        state.damage(play.source, state.rng.choice(targets), 1)
 
 
 @untargeted(ids.DREAD_INFERNAL)
 def dread_infernal(play: Play) -> None:
     state = play.state
-    for character in state.characters:
-        if character is not play.source:
-            state.damage(play.source, character, 1)
+    state.damage_group(play.source, [(c, 1) for c in state.characters if c is not play.source])
 
 
 @untargeted(ids.FLAME_IMP, ids.PIT_LORD)
@@ -346,8 +341,7 @@ def injured_blademaster(play: Play) -> None:
 
 @untargeted(ids.DARKSCALE_HEALER)
 def darkscale_healer(play: Play) -> None:
-    for character in play.player.characters:
-        play.state.restore(play.source, character, 2)
+    play.state.restore_group(play.source, play.player.characters, 2)
 
 
 @untargeted(ids.GUARDIAN_OF_KINGS, ids.PRIESTESS_OF_ELUNE)
@@ -401,13 +395,15 @@ def twilight_drake(play: Play) -> None:
 @untargeted(ids.FROSTWOLF_WARLORD)
 def frostwolf_warlord(play: Play) -> None:
     count = len(play.player.board) - 1
-    play.source.buff(count, count)
+    if count > 0:
+        play.source.buff(count, count)
 
 
 @untargeted(ids.EDWIN_VANCLEEF)
 def edwin_vancleef(play: Play) -> None:
-    bonus = 2 * (play.player.cards_played - 1)
-    play.source.buff(bonus, bonus)
+    if play.combo:
+        bonus = 2 * (play.player.cards_played - 1)
+        play.source.buff(bonus, bonus)
 
 
 @untargeted(ids.ACIDIC_SWAMP_OOZE, ids.HARRISON_JONES)

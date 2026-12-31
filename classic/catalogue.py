@@ -27,7 +27,7 @@ class Definition:
 
 
 def _read() -> tuple[dict[str, Any], dict[str, str]]:
-    # Existing offline deployments keep two files next to this module.
+    # An explicit data directory takes precedence over a local card catalogue.
     package = files(__package__)
     cards = package.joinpath("cards.json")
     if not os.environ.get("HEARTHIC_DATA_DIR") and cards.is_file():
@@ -60,6 +60,8 @@ def _load() -> tuple[dict[str, Definition], dict[str, str]]:
 
 
 _cards, _ALIASES = _load()
+# The first two Power Chords have no VAN_ row in the Classic data.
+_ALIASES.update({"VAN_PRO_001a": "PRO_001a", "VAN_PRO_001b": "PRO_001b"})
 CARDS = MappingProxyType(_cards)
 del _cards
 POWERS = {

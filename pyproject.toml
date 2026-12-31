@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "classic-engine"
 version = "0.1.0"
-description = "Headless Python simulator for testing Hearthstone Classic rules and studying strategies"
+description = "Standalone headless Python rules engine for Hearthstone Classic"
 requires-python = ">=3.10"
 readme = "README.md"
 license = "MIT"
@@ -28,9 +28,6 @@ classic = ["py.typed"]
 
 [tool.ruff]
 line-length = 100
-
-[tool.pytest.ini_options]
-testpaths = ["tests"]
 
 [tool.mypy]
 strict = true

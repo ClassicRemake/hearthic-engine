@@ -28,6 +28,14 @@ Zone = Literal[
 BOARD_LIMIT = 7
 HAND_LIMIT = 10
 SECRET_LIMIT = 5
+MAX_STAT = (1 << 31) - 1
+DEATHRATTLES = ("ANCESTRAL_SPIRIT", "SOUL_OF_FOREST")
+
+
+def _stat(value: int) -> int:
+    """Classic projects overflowing stats as zero after applying all bonuses."""
+    return value if 0 < value <= MAX_STAT else 0
+
 
 ENRAGE = {
     ids.AMANI_BERSERKER: 3,
@@ -49,6 +57,8 @@ class Modifier:
     source: str = ""
     temporary: bool = False
     enrage: bool = False
+    order: int = -1
+    caster: int = -1
 
 
 @dataclass(eq=False, slots=True)
@@ -97,7 +107,7 @@ class Player:
         return next((c for c in self.secrets if c.id == card_id), None)
 
     def velen(self, amount: int) -> int:
-        return amount * (1 << self.count(ids.PROPHET_VELEN))
+        return _stat(amount << self.count(ids.PROPHET_VELEN))
 
     def spell_damage(self, amount: int) -> int:
         bonus = sum(
@@ -122,13 +132,15 @@ class Card:
     entered_hand: int = -1
     entered_play: int = -1
     play_order: int = -1
+    form_revision: int = 0
+    destroyed: bool = False
+    death_record: bool = False
     attacks: int = 0
     damage: int = 0
     durability_lost: int = 0
     cost_adjust: int = 0
     tags: dict[str, int] = field(default_factory=dict)
     modifiers: list[Modifier] = field(default_factory=list)
-    summoning_sick: bool = False
     private_discard: bool = False
 
     def __post_init__(self) -> None:
@@ -136,6 +148,13 @@ class Card:
 
     def reset_status(self) -> None:
         self.tags = {k: 1 for k in ("DIVINE_SHIELD", "STEALTH") if k in self.definition.keywords}
+
+    def reset_to_printed(self, adjustment: int = 0) -> None:
+        self.reset_status()
+        self.modifiers.clear()
+        self.destroyed = self.death_record = False
+        self.damage = self.durability_lost = 0
+        self.cost_adjust = adjustment
 
     @property
     def id(self) -> str:
@@ -175,7 +194,7 @@ class Card:
 
     @property
     def position(self) -> int:
-        return self.player.board.index(self)
+        return self.player.board.index(self) if self.zone == "board" else -1
 
     def adjacent(self) -> list[Card]:
         if self.zone != "board":
@@ -195,8 +214,6 @@ class Card:
         temporary: bool = False,
         set_attack: int | None = None,
     ) -> None:
-        if keyword == "CHARGE":
-            self.summoning_sick = False
         self.modifiers.append(
             Modifier(
                 attack,
@@ -223,9 +240,18 @@ class Card:
         self.modifiers.append(Modifier(set_health=health, set_attack=attack))
         self.damage = 0
 
-    def destroy(self) -> None:
-        self.tags["PRESERVE_ENRAGE_ON_DEATH"] = 1
-        self.damage = self.max_health
+    def destroy(self, *, direct: bool = True) -> None:
+        """Mark for removal. A heal or a Health bonus cannot cancel destruction."""
+        if self.zone == "board":
+            self.destroyed = True
+            if direct:
+                self.tags["PRESERVE_ENRAGE_ON_DEATH"] = 1
+        elif self.zone == "hero":
+            self.damage = self.max_health
+
+    @property
+    def living(self) -> bool:
+        return not self.destroyed and self.health > 0
 
     def lose_health_bonus(self, amount: int) -> None:
         # Removing bonus Health caps current Health. It cannot rescue a lethal hit.
@@ -276,8 +302,12 @@ class Card:
 
     @property
     def attack(self) -> int:
+        return self.definition.attack if self.death_record else self.visible_attack
+
+    @property
+    def visible_attack(self) -> int:
         if self.active(ids.LIGHTSPAWN):
-            return self.health
+            return max(0, self.visible_health - self.damage)
         base = self.definition.attack
         # Enrage and auras are applied after effects that set Attack.
         for m in self.modifiers:
@@ -289,25 +319,29 @@ class Card:
         base += sum(m.attack for m in self.modifiers if m.enrage)
         if self.type == "HERO" and self.player.weapon and self.player.weapon.durability:
             base += self.player.weapon.attack
-        return max(0, base + self.attack_aura)
+        return _stat(base + self.attack_aura)
 
     @property
     def max_health(self) -> int:
+        return self.definition.health if self.death_record else self.visible_health
+
+    @property
+    def visible_health(self) -> int:
         base = self.definition.health
         for m in self.modifiers:
             if m.set_health is not None:
                 base = m.set_health
             base += m.health
-        return max(0, base + self.health_aura)
+        return _stat(base + self.health_aura)
 
     @property
     def health(self) -> int:
-        return max(0, self.max_health - self.damage)
+        return 0 if self.death_record else max(0, self.max_health - self.damage)
 
     @property
     def durability(self) -> int:
         bonus = sum(m.durability for m in self.modifiers)
-        return max(0, self.definition.durability + bonus - self.durability_lost)
+        return max(0, _stat(self.definition.durability + bonus) - self.durability_lost)
 
     @property
     def attack_limit(self) -> int:
@@ -317,11 +351,7 @@ class Card:
         return 2 if self.has("WINDFURY") else 1
 
     def can_attack(self, turn: int) -> bool:
-        if (
-            self.zone == "board"
-            and not self.has("CHARGE")
-            and (self.entered_play == turn or (self.summoning_sick and not self.attacks))
-        ):
+        if self.zone == "board" and self.entered_play >= turn and not self.has("CHARGE"):
             return False
         return (
             self.attacks < self.attack_limit

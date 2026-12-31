@@ -28,6 +28,7 @@ BOARD_DAMAGE = {
     ids.ARCANE_EXPLOSION: 1,
     ids.BLIZZARD: 2,
     ids.FAN_OF_KNIVES: 1,
+    ids.FLAMESTRIKE: 4,
     ids.STARFALL: 2,
 }
 
@@ -103,8 +104,7 @@ def blade_flurry(play: Play) -> None:
     if player.weapon:
         amount = player.spell_damage(player.weapon.attack)
         state.move(player.weapon, "graveyard")
-        for character in play.enemy.characters:
-            state.damage(play.source, character, amount)
+        state.damage_group(play.source, [(target, amount) for target in play.enemy.characters])
         state.move(play.source, "graveyard")
 
 
@@ -115,7 +115,7 @@ def draw_cards(play: Play) -> None:
 
 @untargeted(ids.EXCESS_MANA)
 def excess_mana(play: Play) -> None:
-    play.state.draw(play.player, check_deaths=True)
+    play.state.draw(play.player)
 
 
 @untargeted(ids.DIVINE_FAVOR)
@@ -135,19 +135,19 @@ def battle_rage(play: Play) -> None:
 def shield_block(play: Play) -> None:
     player = play.player
     player.armor += 5
-    play.state.draw(player, check_deaths=True)
+    play.state.draw(player)
 
 
 @untargeted(ids.COMMANDING_SHOUT)
 def commanding_shout(play: Play) -> None:
     player = play.player
     player.commanding_shout = True
-    play.state.draw(player, check_deaths=True)
+    play.state.draw(player)
 
 
 @untargeted(ids.FAR_SIGHT)
 def far_sight(play: Play) -> None:
-    drawn = play.state.draw(play.player, check_deaths=True)
+    drawn = play.state.draw(play.player)
     if drawn:
         drawn.cost_adjust -= 3
 
@@ -273,7 +273,7 @@ def flare(play: Play) -> None:
         minion.tags.pop("STEALTH", None)
     for secret in play.enemy.secrets.copy():
         state.move(secret, "graveyard")
-    state.draw(play.player, check_deaths=True)
+    state.draw(play.player)
 
 
 @untargeted(ids.MASS_DISPEL)
@@ -281,7 +281,7 @@ def mass_dispel(play: Play) -> None:
     state = play.state
     for minion in play.enemy.board.copy():
         state.silence(minion)
-    state.draw(play.player, check_deaths=True)
+    state.draw(play.player)
 
 
 @untargeted(ids.TOTEMIC_MIGHT)
@@ -294,14 +294,12 @@ def totemic_might(play: Play) -> None:
 @untargeted(ids.SOUL_OF_THE_FOREST)
 def soul_of_the_forest(play: Play) -> None:
     for minion in play.player.board:
-        minion.tags["SOUL_OF_FOREST"] = minion.tag("SOUL_OF_FOREST") + 1
+        play.state.grant(minion, "SOUL_OF_FOREST")
 
 
 @untargeted(ids.CIRCLE_OF_HEALING)
 def circle_of_healing(play: Play) -> None:
-    state = play.state
-    for minion in state.minions:
-        state.restore(play.source, minion, 4)
+    play.state.restore_group(play.source, play.state.minions, 4)
 
 
 @untargeted(ids.BLOODLUST)
@@ -361,57 +359,37 @@ def damage_enemy_hero(play: Play) -> None:
         play.source.tags["HEADCRACK_RETURN"] = player.id + 1
 
 
-@untargeted(ids.FLAMESTRIKE)
-def flamestrike(play: Play) -> None:
-    play.state.damage_group(
-        play.source, [(minion, play.player.spell_damage(4)) for minion in play.enemy.board]
-    )
-
-
 @untargeted(*BOARD_DAMAGE)
 def board_damage(play: Play) -> None:
-    state = play.state
-    player = play.player
-    for minion in play.enemy.board.copy():
-        state.damage(play.source, minion, player.spell_damage(BOARD_DAMAGE[play.source.id]))
-        if play.source.id == ids.BLIZZARD and minion.health:
-            minion.tags["FROZEN"] = 1
-    if play.source.id == ids.FAN_OF_KNIVES:
-        state.draw(player, check_deaths=True)
+    play.spell_hits(play.enemy.board, BOARD_DAMAGE[play.source.id])
+    if play.source.id == ids.BLIZZARD:
+        frost_nova(play)
+    elif play.source.id == ids.FAN_OF_KNIVES:
+        play.state.draw(play.player)
 
 
 @untargeted(ids.CONSECRATION, ids.HOLY_NOVA)
 def damage_enemies(play: Play) -> None:
-    state = play.state
-    player = play.player
-    for character in play.enemy.characters:
-        state.damage(play.source, character, player.spell_damage(2))
+    # Consecration and Holy Nova finish the hero hit before the minion wave.
+    play.spell_hit(play.enemy.hero, 2)
+    play.spell_hits(play.enemy.board, 2)
     if play.source.id == ids.HOLY_NOVA:
-        for character in player.characters:
-            state.restore(play.source, character, 2)
+        play.state.restore_group(play.source, play.player.characters, 2)
 
 
 @untargeted(ids.YSERA_AWAKENS)
 def ysera_awakens(play: Play) -> None:
-    state = play.state
-    for character in state.characters:
-        if character.id != ids.YSERA:
-            state.damage(play.source, character, play.player.spell_damage(5))
+    play.spell_hits((c for c in play.state.characters if c.id != ids.YSERA), 5)
 
 
 @untargeted(ids.HELLFIRE)
 def hellfire(play: Play) -> None:
-    state = play.state
-    for character in state.characters:
-        state.damage(play.source, character, play.player.spell_damage(3))
+    play.spell_hits(play.state.characters, 3)
 
 
 @untargeted(ids.WHIRLWIND)
 def whirlwind(play: Play) -> None:
-    state = play.state
-    state.damage_group(
-        play.source, [(minion, play.player.spell_damage(1)) for minion in state.minions]
-    )
+    play.spell_hits(play.state.minions, 1)
 
 
 @untargeted(ids.LIGHTNING_STORM)
@@ -438,7 +416,7 @@ def damage_two_minions(play: Play) -> None:
 def missiles(play: Play) -> None:
     state = play.state
     for _ in range(play.player.spell_damage(3 if play.source.id == ids.ARCANE_MISSILES else 8)):
-        targets = [character for character in play.enemy.characters if character.health]
+        targets = [character for character in play.enemy.characters if character.living]
         if not targets:
             break
         state.damage(play.source, state.rng.choice(targets), 1)

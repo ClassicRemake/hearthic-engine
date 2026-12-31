@@ -2,7 +2,7 @@
 
 from typing import Any
 
-from .model import Card, Player
+from .model import DEATHRATTLES, Card, Player
 from .state import State
 
 KEYWORDS = (
@@ -44,13 +44,15 @@ def _card(
     state: State, player: Player, c: Card, position: int | None = None, *, single: bool = False
 ) -> dict[str, Any]:
     zone = c.zone or "removed"
-    attack = c.attack
+    attack = c.visible_attack
     if c.type == "HERO":
         if c.zone != "hero":
             attack = c.definition.attack
         if player is not state.active and player.weapon and player.weapon.durability:
             attack = max(0, attack - player.weapon.attack)
     weapon = c.type == "WEAPON"
+    health = c.durability + c.durability_lost if weapon else c.visible_health
+    damage = c.durability_lost if weapon else c.damage
     result: dict[str, Any] = {
         "entity_id": c.entity_id,
         "instance_id": c.instance_id,
@@ -61,9 +63,9 @@ def _card(
         "zone_position": position,
         "controller": player.id + 1,
         "attack": attack,
-        "health": c.durability + c.durability_lost if weapon else c.max_health,
-        "damage": c.durability_lost if weapon else c.damage,
-        "current_health": c.durability if weapon else c.health,
+        "health": health,
+        "damage": damage,
+        "current_health": max(0, health - damage),
         "effective_cost": c.cost,
         "owner_id": c.owner_id,
         "controller_id": c.player.id,
@@ -83,6 +85,12 @@ def _card(
         grants = [(m.source, m.temporary) for m in c.modifiers if m.keyword == "CHARGE"]
         if grants:
             result["charge_grants"] = grants
+        deaths = [(m.keyword, m.order) for m in c.modifiers if m.keyword in DEATHRATTLES]
+        if deaths:
+            result["deathrattle_grants"] = deaths
+        wisdom = [(m.caster, m.order) for m in c.modifiers if m.keyword == "WISDOM"]
+        if wisdom != sorted(wisdom):
+            result["wisdom_grants"] = wisdom
     if c.zone == "hand" and c.entered_hand >= 0:
         result["num_turns_in_hand"] = max(0, state.turn - c.entered_hand)
     return result

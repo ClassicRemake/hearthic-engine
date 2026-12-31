@@ -171,7 +171,6 @@ TARGET_GROUPS = {
         ids.SILENCE,
         ids.SIPHON_SOUL,
         ids.SLAM,
-        ids.STARFALL_DAMAGE_OPTION,
         ids.WINDFURY,
         ids.BESTIAL_WRATH,
         ids.MARK_OF_NATURE,
@@ -372,6 +371,10 @@ def validate(state: State, submitted: Mapping[str, Any] | Action) -> Action:
     action = Action.parse(submitted)
     if state.over:
         raise IllegalAction("Game is complete")
+    if action.choices and action.type != "mulligan":
+        raise IllegalAction("Only a mulligan accepts replacement choices")
+    if action.choice and action.type != "play_card":
+        raise IllegalAction("Only a card play accepts a Choose One selection")
     p = state.players[action.player_id]
     if action.type == "concede":
         return action
@@ -406,9 +409,7 @@ def validate(state: State, submitted: Mapping[str, Any] | Action) -> Action:
         position = action.position
         if position == -1 and card.type == "MINION":
             position = len(p.board)
-        action = Action(
-            "play_card", p.id, card.entity_id, action.target, position, choice, action.choices
-        )
+        action = Action("play_card", p.id, card.entity_id, action.target, position, choice)
     if action not in legal_actions(state):
         raise IllegalAction(f"Illegal {action.type!r} action for player {p.id}")
     return action

@@ -2,13 +2,17 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from dataclasses import replace
 from typing import Any
 
 from . import ids
 from .catalogue import CARDS, lookup
 from .deaths import resolve_deaths
-from .model import HAND_LIMIT, Card, Player, Zone
+from .listeners import Listener, age
+from .model import HAND_LIMIT, MAX_STAT, Card, Modifier, Player, Zone
 from .randomness import RandomStream
+from .triggers import PlayTriggers
 
 
 class State:
@@ -22,7 +26,6 @@ class State:
         self.winner: int | None = None
         self.cards: dict[int, Card] = {}
         self.next_order = 0
-        self.attacker: Card | None = None
         self.tracking: list[Card] = []
         self.tracking_source: Card | None = None
         self.events: list[dict[str, Any]] = []
@@ -84,9 +87,15 @@ class State:
             setattr(old, card.zone, None)
         elif card.zone == "tracking":
             self.tracking.remove(card)
+        elif card.zone == "graveyard" and card.death_record:
+            self.players[card.owner_id].graveyard.remove(card)
         elif card.zone:
             getattr(old, card.zone).remove(card)
 
+        if card.zone == "graveyard" and zone != "graveyard" and card.type == "MINION":
+            card.reset_to_printed()
+        if card.zone == "board" and zone != "board":
+            card.destroyed = False
         card.player = player
         card.zone = zone
         if zone in ("board", "weapon", "hero", "secrets") and card.play_order < 0:
@@ -111,15 +120,11 @@ class State:
             card.tags["FORCE_OF_NATURE"] = 1
         self._remove_lost_health(before)
         if changing_sides:
-            # Only the active player can ready a stolen minion immediately.
-            # A returned minion must wait for its controller's refresh, even
-            # when Shadow Madness still grants Charge during the transfer.
+            # Only an active player gaining a Charge minion gets a fresh attack
+            # budget here. An off-turn return preserves attacks already spent.
             card.entered_play = self.turn
-            card.summoning_sick = player is not self.active or not card.has("CHARGE")
-            if not card.summoning_sick:
+            if player is self.active and card.has("CHARGE"):
                 card.attacks = 0
-        else:
-            card.summoning_sick = zone == "board" and not card.has("CHARGE")
 
     def equip(self, player: Player, weapon: Card | str) -> Card:
         if player.weapon:
@@ -133,27 +138,44 @@ class State:
         if card.zone != "board":
             return False
         if player.full:
-            card.damage = card.max_health
+            card.destroy(direct=False)
             return False
         self.move(card, "board", to=player)
         return True
 
     def bounce(self, card: Card, adjustment: int = 0, *, defer: bool = False) -> None:
+        if card.type == "MINION" and card.zone != "board":
+            return
         if len(card.player.hand) >= HAND_LIMIT:
-            card.damage = card.max_health
+            card.destroy(direct=False)
             if not defer:
                 self.deaths()
             return
         self.move(card, "hand")
-        card.modifiers.clear()
-        card.reset_status()
-        card.damage = card.attacks = card.durability_lost = 0
-        card.cost_adjust = adjustment
+        card.reset_to_printed(adjustment)
+        card.attacks = 0
         card.entered_play = card.play_order = -1
         card.entered_hand = self.turn
 
+    @staticmethod
+    def turn_buff_targets(source: Card) -> list[Card]:
+        return [c for c in source.player.board if c is not source and c.living]
+
+    def grant(self, card: Card, keyword: str, caster: Player | None = None) -> None:
+        """Date grants just before the next permanent, keeping consecutive casts ordered."""
+        seat = caster.id if caster else -1
+        order = self.next_order
+        if keyword == "SHADOW_MADNESS":
+            card.modifiers = [m for m in card.modifiers if m.keyword != keyword]
+            self.order()
+        elif keyword == "DESTROY_START" and not any(
+            m.keyword == keyword and m.caster == seat for m in card.modifiers
+        ):
+            self.order()
+        card.modifiers.append(Modifier(keyword=keyword, caster=seat, order=order))
+
     def silence(self, card: Card) -> None:
-        previous = card.tag("RETURN_CONTROLLER_END_TURN") - 1
+        previous = next((m.caster for m in card.modifiers if m.keyword == "SHADOW_MADNESS"), -1)
         before = self._health_bonuses()
         before.pop(card, None)
         old_max = card.max_health
@@ -167,12 +189,26 @@ class State:
 
     def transform(self, card: Card, replacement: str) -> None:
         before = self._health_bonuses()
+        before.pop(card, None)
         card.definition = CARDS[replacement]
-        card.modifiers.clear()
-        card.tags.clear()
-        card.damage = card.attacks = 0
-        card.summoning_sick = False
+        card.form_revision += 1
+        card.reset_to_printed()
+        card.attacks = 0
         card.entered_play = self.turn
+        self._remove_lost_health(before)
+
+    def copy_form(self, card: Card, original: Card) -> None:
+        if card is original:
+            return
+        before = self._health_bonuses() if card.zone == "board" else {}
+        before.pop(card, None)
+        card.definition = original.definition
+        card.form_revision += 1
+        card.tags = original.tags.copy()
+        card.damage = original.damage
+        card.destroyed = original.destroyed
+        # A copy keeps grant dates, but never inherits queued invocations.
+        card.modifiers = [replace(m) for m in original.modifiers]
         self._remove_lost_health(before)
 
     def reveal(self, secret: Card) -> None:
@@ -238,103 +274,70 @@ class State:
                 break
             self.draw(player)
 
-    def grant_charge(self, card: Card) -> None:
-        if card.attack <= 3:
-            for other in card.player.board:
-                if other is not card and other.active(ids.WARSONG_COMMANDER):
-                    card.buff(keyword="CHARGE", source=other.instance_id + ":warsong")
-
-    def summon(
-        self,
-        player: Player,
-        card: str | Card,
-        position: int = -1,
-        *,
-        pending: tuple[Card, ...] = (),
-        buzzard_queue: set[Card] | None = None,
-    ) -> Card:
-        """Place an existing card or a fresh token. Played minions have a separate battlecry phase."""
+    def summon(self, player: Player, card: str | Card, position: int = -1) -> Card | None:
+        """Resolve both summon windows here. The enclosing effect checks for deaths."""
         if player.full:
-            raise ValueError("Board is full")
+            return None
         if isinstance(card, str):
             card = self.create(card, player)
+        triggers = PlayTriggers(self, card, player, played=False)
         card.entered_play = self.turn
         self.move(card, "board", position, to=player)
-        self.grant_charge(card)
-        self.after_summon(card, player, pending, buzzard_queue=buzzard_queue)
+        triggers.on_summon()
+        triggers.after_summon()
         return card
 
     def summon_right(self, source: Card, card_id: str) -> None:
-        if source.zone == "board" and not source.player.full:
+        if source.zone == "board":
             self.summon(source.player, card_id, source.position + 1)
 
-    def summon_copy(self, player: Player, original: Card, position: int = -1) -> Card:
+    def summon_copy(self, player: Player, original: Card, position: int = -1) -> Card | None:
+        if player.full:
+            return None
         copy = self.create(original.id, player)
-        copy.tags = original.tags.copy()
-        copy.damage = original.damage
+        copy.play_order = self.order()
+        self.copy_form(copy, original)
         copy.cost_adjust = original.cost_adjust
-        copy.modifiers = original.modifiers.copy()
         return self.summon(player, copy, position)
 
-    def after_summon(
-        self,
-        card: Card,
-        player: Player,
-        pending: tuple[Card, ...] = (),
-        *,
-        buzzard_queue: set[Card] | None = None,
-    ) -> None:
-        sword = player.weapon
-        if sword and sword.id == ids.SWORD_OF_JUSTICE:
-            card.buff(1, 1)
-            sword.durability_lost += 1
-            if not sword.durability:
-                self.move(sword, "graveyard")
-        if card.tribe == "MURLOC":
-            for trigger in self.minions:
-                if trigger is not card and trigger.active(ids.MURLOC_TIDECALLER):
-                    trigger.buff(1)
-        for trigger in player.board.copy():
-            if trigger is card or not trigger.active(ids.KNIFE_JUGGLER):
-                continue
-            targets = [c for c in player.enemy.characters if c.health and c not in pending]
-            if targets:
-                self.damage(trigger, self.rng.choice(targets), 1)
-        if buzzard_queue is None:
-            self.trigger_buzzards(card)
-        else:
-            buzzard_queue.add(card)
+    def damage(self, source: Card | None, target: Card, amount: int) -> int:
+        return self.damage_batch([(source, target, amount)])
 
-    def trigger_buzzards(self, card: Card, *, include_dying: bool = False) -> None:
-        if card.tribe != "BEAST":
-            return
-        for trigger in card.player.board:
-            if (
-                trigger is not card
-                and trigger.active(ids.STARVING_BUZZARD)
-                and (include_dying or trigger.health)
-            ):
-                self.draw(card.player)
-
-    def damage_group(self, source: Card, hits: list[tuple[Card, int]]) -> None:
-        """A simultaneous wave awards Armorsmith armor only after the last hit.
-
-        In particular, armor from the primary victim of Swipe cannot absorb
-        the damage dealt to the hero by that same spell.
-        """
-        smiths = {p: p.count(ids.ARMORSMITH) for p in self.players}
-        earned = {p: 0 for p in self.players}
-        for target, amount in hits:
-            if self.damage(source, target, amount, defer_armor=True) and target.type == "MINION":
-                earned[target.player] += smiths[target.player]
-        for player, amount in earned.items():
-            player.armor += amount
-
-    def damage(
-        self, source: Card | None, target: Card, amount: int, *, defer_armor: bool = False
+    def damage_group(
+        self, source: Card, hits: list[tuple[Card, int]], *, primary: Card | None = None
     ) -> int:
-        """Resolve a hit and its immediate triggers. The caller owns the death phase."""
-        if amount <= 0 or target.tag("IMMUNE"):
+        return self.damage_batch(
+            ((source, target, amount) for target, amount in hits), primary=primary
+        )
+
+    def damage_batch(
+        self, hits: Iterable[tuple[Card | None, Card, int]], *, primary: Card | None = None
+    ) -> int:
+        """Apply every hit before any reaction, including both sides of combat.
+
+        The primary victim (defender or Swipe target) reacts first, followed by
+        other victims in play order. Each hit has its own ordered listeners.
+        """
+        changes = []
+        total = 0
+        for source, target, amount in hits:
+            hit = self._apply_damage(source, target, amount)
+            if hit:
+                changes.append((source, target, hit))
+                total += hit
+        changes.sort(key=lambda hit: (hit[1] is not primary, age(hit[1])))
+        reactions = [
+            (listener, target, hit)
+            for source, target, hit in changes
+            for listener in self._damage_listeners(source, target)
+        ]
+        for listener, target, hit in reactions:
+            if listener.active():
+                self._damage_reaction(listener.card, target, hit)
+        return min(total, MAX_STAT)
+
+    def _apply_damage(self, source: Card | None, target: Card, amount: int) -> int:
+        if amount <= 0 or target.zone == "graveyard" or target.tag("IMMUNE"):
             return 0
         if target.tags.pop("DIVINE_SHIELD", 0):
             return 0
@@ -343,80 +346,114 @@ class State:
             amount = min(amount, target.health - 1)
             if amount <= 0:
                 return 0
-        opposing_hero = target is p.hero and p is not self.active
-        if opposing_hero and amount >= target.health + p.armor:
+        if target is p.hero and p is not self.active and amount >= target.health + p.armor:
             block = p.secret(ids.ICE_BLOCK)
             if block:
-                block.tags["PENDING_ICE_BLOCK"] = 1
                 target.buff(keyword="IMMUNE", temporary=True)
+                self.reveal(block)
                 return 0
         if source and source.zone == "board":
             source.tags.pop("STEALTH", None)
-        was_alive = target.health > 0
         hit = amount
         if target is p.hero:
             absorbed = min(p.armor, amount)
             p.armor -= absorbed
             amount -= absorbed
-        target.damage += amount
-        if opposing_hero:
-            eye = p.secret(ids.EYE_FOR_AN_EYE)
-            if eye:
-                self.reveal(eye)
-                self.damage(eye, p.enemy.hero, p.spell_damage(hit))
-        if target is not p.hero:
-            self._minion_hit(target, amount)
-        if source and source.has("POISONOUS") and target.type == "MINION" and amount > 0:
-            target.damage = target.max_health
-        if source and source.zone == "board" and source.active(ids.WATER_ELEMENTAL):
-            target.tags["FROZEN"] = 1
-        if target is not p.hero and not defer_armor:
-            p.armor += p.count(ids.ARMORSMITH)
-        if was_alive and target.active(ids.ACOLYTE_OF_PAIN):
-            self.draw(p)
+        target.damage = min(target.damage + amount, MAX_STAT)
+        if target.type == "MINION":
+            self._enrage_on_hit(target, amount)
         return hit
-
-    def _minion_hit(self, target: Card, amount: int) -> None:
-        for trigger in self.minions:
-            if not trigger.active(ids.FROTHING_BERSERKER):
-                continue
-            # In combat a mortally wounded Berserker can still see the paired hit.
-            attacker = self.attacker
-            if trigger.health or (
-                attacker
-                and attacker.id != trigger.id
-                and (trigger is not target or attacker.type == "HERO")
-            ):
-                trigger.buff(1, source=trigger.instance_id + ":frothing_damage")
-        self._enrage_on_hit(target, amount)
-        if target.health and target.active(ids.GURUBASHI_BERSERKER):
-            target.buff(3)
 
     @staticmethod
     def _enrage_on_hit(target: Card, amount: int) -> None:
         # A lethal hit grants Enrage before the queue reaches the death phase.
         target.enrage()
 
+    def _damage_listeners(self, source: Card | None, target: Card) -> list[Listener]:
+        affected = []
+        if target.type == "MINION":
+            for card in self.minions:
+                if card.active(ids.FROTHING_BERSERKER) or (
+                    card.player is target.player and card.active(ids.ARMORSMITH)
+                ):
+                    affected.append(card)
+            if target.active(ids.GURUBASHI_BERSERKER) or target.active(ids.ACOLYTE_OF_PAIN):
+                affected.append(target)
+        elif target is target.player.hero and target.player is not self.active:
+            eye = target.player.secret(ids.EYE_FOR_AN_EYE)
+            if eye:
+                affected.append(eye)
+        if (
+            source
+            and source.zone == "board"
+            and (
+                source.active(ids.WATER_ELEMENTAL)
+                or (target.type == "MINION" and source.has("POISONOUS"))
+            )
+        ):
+            affected.append(source)
+        return [Listener(card) for card in sorted(affected, key=age)]
+
+    def _damage_reaction(self, card: Card, target: Card, amount: int) -> None:
+        if card.id == ids.FROTHING_BERSERKER:
+            card.buff(1, source=card.instance_id + ":frothing_damage")
+        elif card.id == ids.GURUBASHI_BERSERKER:
+            card.buff(3)
+        elif card.id == ids.ARMORSMITH:
+            card.player.armor += 1
+        elif card.id == ids.ACOLYTE_OF_PAIN:
+            self.draw(card.player)
+        elif card.id == ids.WATER_ELEMENTAL:
+            target.tags["FROZEN"] = 1
+        elif card.id == ids.EYE_FOR_AN_EYE:
+            self.reveal(card)
+            self.damage(card, card.player.enemy.hero, card.player.spell_damage(amount))
+        elif card.has("POISONOUS"):
+            target.destroy(direct=False)
+
     def restore(self, source: Card, target: Card, amount: int) -> int:
-        if source.type in ("SPELL", "HERO_POWER"):
-            amount = source.player.velen(amount)
-        if source.player.count(ids.AUCHENAI_SOULPRIEST):
-            return self.damage(source, target, amount)
-        if self.over and target.zone == "hero" and not target.health:
-            return 0
-        healed = min(amount, target.damage)
-        target.damage -= healed
-        if not target.damage:
-            target.remove_enrage()
+        return self.restore_group(source, [target], amount)
+
+    def restore_group(self, source: Card, targets: list[Card], amount: int) -> int:
+        """Convert and scale the effect once. Draw only for actual Health restored."""
+        p = source.player
+        converted = p.count(ids.AUCHENAI_SOULPRIEST)
+        if converted and source.type == "SPELL":
+            amount = p.spell_damage(amount)
+        elif source.type in ("SPELL", "HERO_POWER"):
+            amount = p.velen(amount)
+        if converted:
+            return self.damage_group(source, [(c, amount) for c in targets])
+
+        total = 0
+        healed = []
+        for target in targets:
+            if target.zone == "graveyard" or (
+                self.over and target.zone == "hero" and not target.health
+            ):
+                continue
+            restored = min(amount, target.damage)
+            if restored > 0:
+                target.damage -= restored
+                if not target.damage:
+                    target.remove_enrage()
+                healed.append(target)
+                total += restored
         if healed:
-            if target.type == "MINION":
-                for trigger in self.minions:
-                    if trigger.active(ids.NORTHSHIRE_CLERIC):
-                        self.draw(trigger.player)
-            for trigger in self.minions:
-                if trigger.active(ids.LIGHTWARDEN):
-                    trigger.buff(2)
-        return healed
+            listeners = [
+                Listener(c)
+                for c in sorted(self.minions, key=age)
+                if c.active(ids.NORTHSHIRE_CLERIC) or c.active(ids.LIGHTWARDEN)
+            ]
+            for target in sorted(healed, key=age):
+                for listener in listeners:
+                    if not listener.active():
+                        continue
+                    if listener.card.id == ids.LIGHTWARDEN:
+                        listener.card.buff(2)
+                    elif target.type == "MINION":
+                        self.draw(listener.player)
+        return min(total, MAX_STAT)
 
     def deaths(self) -> None:
         resolve_deaths(self)
