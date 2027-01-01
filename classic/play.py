@@ -73,7 +73,8 @@ def play(state: State, source: Card, target: Card | None, position: int, choice:
         if bender:
             state.reveal(bender)
             target = state.summon(p.enemy, ids.SPELLBENDER_TOKEN)
-    resolve(state, source, target, choice)
+    with state.block("power", source, target):
+        resolve(state, source, target, choice)
     state.deaths()
 
     # After-summon reactions and play Secrets share the next death check.

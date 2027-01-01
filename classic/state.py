@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from contextlib import AbstractContextManager, nullcontext
 from dataclasses import replace
-from typing import Any
+from typing import Any, Protocol
 
 from . import ids
 from .catalogue import CARDS, lookup
@@ -15,7 +16,28 @@ from .randomness import RandomStream
 from .triggers import PlayTriggers
 
 
+class Observer(Protocol):
+    """Optional synchronous observer on a private replay, never part of game state."""
+
+    def sync(self) -> None: ...
+
+    def block(
+        self, kind: str, source: Card | None, target: Card | None = None
+    ) -> AbstractContextManager[None]: ...
+
+    def amount(self, target: Card, value: int, *, healing: bool = False) -> None: ...
+
+
 class State:
+    observer: Observer | None = None
+
+    def block(
+        self, kind: str, source: Card | None = None, target: Card | None = None
+    ) -> AbstractContextManager[None]:
+        if self.observer is None:
+            return nullcontext()
+        return self.observer.block(kind, source, target)
+
     def __init__(self, seed: int, first: int):
         self.rng = RandomStream(seed)
         self.players = (Player(0), Player(1))
@@ -125,6 +147,8 @@ class State:
             card.entered_play = self.turn
             if player is self.active and card.has("CHARGE"):
                 card.attacks = 0
+        if self.observer is not None:
+            self.observer.sync()
 
     def equip(self, player: Player, weapon: Card | str) -> Card:
         if player.weapon:
@@ -212,10 +236,11 @@ class State:
         self._remove_lost_health(before)
 
     def reveal(self, secret: Card) -> None:
-        self.move(secret, "graveyard")
-        for p in self.players:
-            if p.weapon and p.weapon.id == ids.EAGLEHORN_BOW:
-                p.weapon.buff(durability=1)
+        with self.block("trigger", secret):
+            self.move(secret, "graveyard")
+            for p in self.players:
+                if p.weapon and p.weapon.id == ids.EAGLEHORN_BOW:
+                    p.weapon.buff(durability=1)
 
     def discard(self, card: Card) -> None:
         self.move(card, "graveyard")
@@ -254,7 +279,8 @@ class State:
 
         health, armor = player.hero.health, player.armor
         player.fatigue += 1
-        self.damage(None, player.hero, player.fatigue)
+        with self.block("fatigue", player.hero):
+            self.damage(None, player.hero, player.fatigue)
         self.events.append(
             {
                 "type": "FATIGUE",
@@ -322,6 +348,8 @@ class State:
         total = 0
         for source, target, amount in hits:
             hit = self._apply_damage(source, target, amount)
+            if self.observer is not None:
+                self.observer.amount(target, hit)
             if hit:
                 changes.append((source, target, hit))
                 total += hit
@@ -333,7 +361,8 @@ class State:
         ]
         for listener, target, hit in reactions:
             if listener.active():
-                self._damage_reaction(listener.card, target, hit)
+                with self.block("trigger", listener.card, target):
+                    self._damage_reaction(listener.card, target, hit)
         return min(total, MAX_STAT)
 
     def _apply_damage(self, source: Card | None, target: Card, amount: int) -> int:
@@ -439,6 +468,8 @@ class State:
                     target.remove_enrage()
                 healed.append(target)
                 total += restored
+                if self.observer is not None:
+                    self.observer.amount(target, restored, healing=True)
         if healed:
             listeners = [
                 Listener(c)
@@ -449,10 +480,11 @@ class State:
                 for listener in listeners:
                     if not listener.active():
                         continue
-                    if listener.card.id == ids.LIGHTWARDEN:
-                        listener.card.buff(2)
-                    elif target.type == "MINION":
-                        self.draw(listener.player)
+                    with self.block("trigger", listener.card, target):
+                        if listener.card.id == ids.LIGHTWARDEN:
+                            listener.card.buff(2)
+                        elif target.type == "MINION":
+                            self.draw(listener.player)
         return min(total, MAX_STAT)
 
     def deaths(self) -> None:

@@ -69,12 +69,13 @@ def _react(state: State, listener: Listener) -> None:
     if not listener.active():
         return
     card = listener.card
-    if card.id == ids.CULT_MASTER:
-        state.draw(card.player)
-    elif card.id == ids.SCAVENGING_HYENA:
-        card.buff(2, 1)
-    elif card.id == ids.FLESHEATING_GHOUL:
-        card.buff(1)
+    with state.block("trigger", card):
+        if card.id == ids.CULT_MASTER:
+            state.draw(card.player)
+        elif card.id == ids.SCAVENGING_HYENA:
+            card.buff(2, 1)
+        elif card.id == ids.FLESHEATING_GHOUL:
+            card.buff(1)
 
 
 def _resolve(
@@ -93,19 +94,21 @@ def _resolve(
         _react(state, current)
         current = next(pending, None)
 
-    tokens = _printed(state, dead, right)
+    with state.block("trigger", dead):
+        tokens = _printed(state, dead, right)
     for grant in dead.modifiers:
         if grant.keyword not in DEATHRATTLES:
             continue
         while current and current.play_order < grant.order:
             _react(state, current)
             current = next(pending, None)
-        if grant.keyword == "ANCESTRAL_SPIRIT":
-            state.summon(p, dead.id, _position(dead, tokens + right))
-        else:
-            token = state.summon(p, ids.SOUL_OF_THE_FOREST_TREANT, _position(dead, right))
-            if token:
-                tokens.append(token)
+        with state.block("trigger", dead):
+            if grant.keyword == "ANCESTRAL_SPIRIT":
+                state.summon(p, dead.id, _position(dead, tokens + right))
+            else:
+                token = state.summon(p, ids.SOUL_OF_THE_FOREST_TREANT, _position(dead, right))
+                if token:
+                    tokens.append(token)
     if current:
         _react(state, current)
     for listener in pending:
@@ -156,7 +159,8 @@ def resolve_deaths(state: State) -> None:
     while True:
         dying = [m for m in state.minions if not m.living]
         if dying:
-            _batch(state, dying)
+            with state.block("deaths"):
+                _batch(state, dying)
         defeated = [p for p in state.players if not p.hero.health]
         if defeated:
             state.finish(None if len(defeated) == 2 else defeated[0].enemy.id)

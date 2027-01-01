@@ -12,6 +12,9 @@ license = "MIT"
 license-files = ["LICENSE"]
 dependencies = []
 
+[project.scripts]
+hearthic-replay = "classic.hsreplay:main"
+
 [project.urls]
 Repository = "https://github.com/ClassicRemake/hearthic-engine"
 Issues = "https://github.com/ClassicRemake/hearthic-engine/issues"

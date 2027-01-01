@@ -106,17 +106,18 @@ def _turn_queue(state: State, *, starting: bool) -> None:
         card = listener.card
         if not listener.active(effect):
             continue
-        if effect is None:
-            if starting:
-                _start_effect(state, card)
+        with state.block("trigger", card):
+            if effect is None:
+                if starting:
+                    _start_effect(state, card)
+                else:
+                    _end_effect(state, card)
+            elif starting:
+                card.destroy(direct=False)
             else:
-                _end_effect(state, card)
-        elif starting:
-            card.destroy(direct=False)
-        else:
-            card.modifiers.remove(effect)
-            if effect.caster != card.player.id:
-                state.take_control(card, state.players[effect.caster])
+                card.modifiers.remove(effect)
+                if effect.caster != card.player.id:
+                    state.take_control(card, state.players[effect.caster])
 
 
 def _expire_minions(state: State, marker: str) -> None:

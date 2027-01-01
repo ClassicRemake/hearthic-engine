@@ -4,6 +4,7 @@ from . import ids
 from .actions import Action, IllegalAction
 from .catalogue import BANNED, CARDS, Definition, lookup
 from .game import Deck, Game
+from .recording import RecordedGame
 
 __all__ = [
     "BANNED",
@@ -13,6 +14,7 @@ __all__ = [
     "Definition",
     "Game",
     "IllegalAction",
+    "RecordedGame",
     "ids",
     "lookup",
 ]

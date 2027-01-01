@@ -87,7 +87,7 @@ SUPPORT = [
 ]
 
 # Historical rules differ from a few of the exported fields.
-CORRECTIONS = {
+CORRECTIONS: dict[str, dict[str, Any]] = {
     "PRO_001at": {"cost": 1},
     "VAN_DREAM_01": {"cost": 3},
     "VAN_EX1_finkle": {"cost": 2},

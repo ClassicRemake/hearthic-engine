@@ -94,12 +94,89 @@ also `None`.
   action. An empty list is normal. `game.step(move, detailed=True)` also
   reports the action, overdraws, net health changes, lost Divine Shields
   and minion deaths. This log summarizes the before and after positions.
-  The engine keeps no running match history.
+  A plain `Game` keeps no running history. Use `RecordedGame` to save a replay.
 
 Use `game.view(player_id)` to share a position with a player. Keep the seed,
 full snapshot and detailed events private because they can reveal hidden
 cards. The `start_game` shortcut skips both mulligans and is never offered
 to a player.
+
+## Record and export a match
+
+`RecordedGame` accepts the same decks and actions as `Game`. It keeps each
+accepted move in memory. Call `save` after the match ends to create a compact
+`.hcr` file. This example plays a complete game using two legal neutral decks.
+
+```python
+import random
+
+from classic import CARDS, Deck, RecordedGame
+
+neutral = sorted(
+    card.card_id for card in CARDS.values()
+    if card.collectible and card.card_class == "NEUTRAL"
+)
+game = RecordedGame(
+    Deck("Mage", neutral[:30]),
+    Deck("Warrior", neutral[-30:]),
+    seed=42,
+    names=("Alice", "Bob"),
+)
+rng = random.Random(7)
+while not game.game_over:
+    game.step(rng.choice(game.legal_actions()))
+game.save("match.hcr")
+```
+
+Convert the match to [HSReplay 1.8 XML](https://github.com/HearthSim/hsreplay-xml/blob/master/hsreplay.dtd)
+using either command. Both require a new output path.
+
+```sh
+hearthic-replay match.hcr match.hsreplay.xml
+# Equivalent from a source checkout
+python3 -m classic.hsreplay match.hcr match.hsreplay.xml
+```
+
+The same operations work without writing files.
+
+```python
+from classic import hsreplay, replay
+
+data = game.to_bytes()
+record = replay.loads(data)
+xml_bytes = hsreplay.to_xml(record)
+assert xml_bytes == hsreplay.to_xml(game.record())
+```
+
+- **Timing.** The default clock records UTC Unix milliseconds. For a supplied
+  timeline, set `created_ms` on construction and pass `at_ms` to each `step`.
+  Equal timestamps are allowed. Earlier timestamps and illegal actions are
+  rejected before recording. Synchronous effects share their action's time.
+- **Storage.** HCR version 1 stores ordered decks, heroes and powers, player
+  names, the starting seat, seed, rules and shuffle versions, timed actions,
+  match ID, result and a final snapshot hash. It packs IDs, choices and elapsed
+  times into a checksummed zlib stream. The target is under 1,000 bytes per
+  match. Long games, custom decks and extra metadata can exceed it. Keep a
+  copy of the matching engine release and catalogue for later reconstruction.
+- **Export.** The converter replays the moves, checks the turn count, winner
+  and final hash, then emits both decks, entity changes, choices, options,
+  targets, nested effects and the result. It reconstructs Hearthic gameplay.
+  Client network packets and animations have no separate timestamps here.
+- **Optional data.** `save`, `to_bytes` and `record` accept a `metadata` JSON
+  object. Use numeric `build`, `game_type`, `scenarioID` and a two-entry
+  `players` list of objects with optional `accountHi`, `accountLo`, `rank`,
+  `legendRank` and `cardback` fields. The default game type is Friendly.
+  Additional metadata and decision times are preserved in XML processing
+  instructions named `hearthic` and `hearthic-action`.
+- **Privacy.** Both formats reveal the seed, hidden cards and any supplied
+  identifiers. Keep them private. Files are created exclusively, with
+  owner-only permissions on Unix.
+
+Run the standalone tests from the checkout after setting up the card data.
+
+```sh
+python3 -m unittest discover -s tests
+```
 
 ## Engine structure
 
@@ -121,6 +198,10 @@ to a player.
 - [randomness.py](classic/randomness.py) owns the gameplay random stream.
   [views.py](classic/views.py) and [events.py](classic/events.py) project
   observations without driving the rules.
+- [recording.py](classic/recording.py) captures matches.
+  [replay.py](classic/replay.py) encodes and decodes HCR files.
+  [hsreplay.py](classic/hsreplay.py) observes a fresh simulation and emits
+  the XML using the entity tags in [hsentities.py](classic/hsentities.py).
 
 ## Card data and licence
 

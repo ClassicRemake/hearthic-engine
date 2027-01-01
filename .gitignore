@@ -11,3 +11,5 @@
 !/classic/py.typed
 !/classic/effects/
 !/classic/effects/*.py
+!/tests/
+!/tests/*.py

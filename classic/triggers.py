@@ -75,22 +75,23 @@ class PlayTriggers:
             if not listener.active():
                 continue
             card = listener.card
-            if card.id in (ids.QUESTING_ADVENTURER, ids.SECRETKEEPER, ids.UNBOUND_ELEMENTAL):
-                card.buff(1, 1)
-            elif card.id == ids.ILLIDAN_STORMRAGE:
-                self.state.summon_right(card, ids.XAVIAN_SATYR)
-            elif card.id == ids.VIOLET_TEACHER:
-                self.state.summon_right(card, ids.VIOLET_APPRENTICE)
-            elif card.id == ids.LOREWALKER_CHO:
-                self.state.give(self.player.enemy, self.source.id)
-            elif card.id == ids.ARCHMAGE_ANTONIDAS:
-                self.state.give(self.player, ids.FIREBALL)
-            elif card.id == ids.GADGETZAN_AUCTIONEER:
-                self.state.draw(self.player)
-            elif card.id == ids.MANA_ADDICT:
-                card.buff(2, temporary=True)
-            elif card.id == ids.MANA_WYRM:
-                card.buff(1)
+            with self.state.block("trigger", card):
+                if card.id in (ids.QUESTING_ADVENTURER, ids.SECRETKEEPER, ids.UNBOUND_ELEMENTAL):
+                    card.buff(1, 1)
+                elif card.id == ids.ILLIDAN_STORMRAGE:
+                    self.state.summon_right(card, ids.XAVIAN_SATYR)
+                elif card.id == ids.VIOLET_TEACHER:
+                    self.state.summon_right(card, ids.VIOLET_APPRENTICE)
+                elif card.id == ids.LOREWALKER_CHO:
+                    self.state.give(self.player.enemy, self.source.id)
+                elif card.id == ids.ARCHMAGE_ANTONIDAS:
+                    self.state.give(self.player, ids.FIREBALL)
+                elif card.id == ids.GADGETZAN_AUCTIONEER:
+                    self.state.draw(self.player)
+                elif card.id == ids.MANA_ADDICT:
+                    card.buff(2, temporary=True)
+                elif card.id == ids.MANA_WYRM:
+                    card.buff(1)
         if self.source.type == "MINION":
             self.on_summon()
         if self._play or self._summon:
@@ -101,12 +102,13 @@ class PlayTriggers:
             if not listener.active():
                 continue
             card = listener.card
-            if card.id == ids.WARSONG_COMMANDER:
-                self.source.buff(keyword="CHARGE", source=card.instance_id + ":warsong")
-            elif card.id == ids.STARVING_BUZZARD:
-                self.state.draw(self.player)
-            elif card.id == ids.MURLOC_TIDECALLER:
-                card.buff(1)
+            with self.state.block("trigger", card):
+                if card.id == ids.WARSONG_COMMANDER:
+                    self.source.buff(keyword="CHARGE", source=card.instance_id + ":warsong")
+                elif card.id == ids.STARVING_BUZZARD:
+                    self.state.draw(self.player)
+                elif card.id == ids.MURLOC_TIDECALLER:
+                    card.buff(1)
 
     def after_summon(self) -> None:
         if self.source.zone != "board" or self.source.player is not self.player:
@@ -115,17 +117,19 @@ class PlayTriggers:
             if not listener.active():
                 continue
             card = listener.card
-            if card.id == ids.SWORD_OF_JUSTICE:
-                self.source.buff(1, 1)
-                card.durability_lost += 1
-                if not card.durability:
-                    self.state.move(card, "graveyard")
-            elif card.id == ids.KNIFE_JUGGLER:
-                targets = [c for c in self.player.enemy.characters if c.living]
-                if targets:
-                    self.state.damage(card, self.state.rng.choice(targets), 1)
+            with self.state.block("trigger", card):
+                if card.id == ids.SWORD_OF_JUSTICE:
+                    self.source.buff(1, 1)
+                    card.durability_lost += 1
+                    if not card.durability:
+                        self.state.move(card, "graveyard")
+                elif card.id == ids.KNIFE_JUGGLER:
+                    targets = [c for c in self.player.enemy.characters if c.living]
+                    if targets:
+                        self.state.damage(card, self.state.rng.choice(targets), 1)
 
     def after_play(self) -> None:
         for listener in self._after_play:
             if listener.active():
-                self.state.damage_group(listener.card, [(m, 1) for m in self.state.minions])
+                with self.state.block("trigger", listener.card):
+                    self.state.damage_group(listener.card, [(m, 1) for m in self.state.minions])
